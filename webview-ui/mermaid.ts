@@ -16,6 +16,21 @@ type MermaidApi = {
 
 export type DiagramResult = { svg?: string; error?: boolean };
 
+/** Zoom grid for diagram frames and the fullscreen preview (issue 04). */
+export const MERMAID_SCALE_DEFAULT = 1;
+export const MERMAID_SCALE_MIN = 0.5;
+export const MERMAID_SCALE_MAX = 4;
+export const MERMAID_SCALE_STEP = 0.25;
+
+export function clampScale(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return Math.min(MERMAID_SCALE_MAX, Math.max(MERMAID_SCALE_MIN, rounded));
+}
+
+export function stepScale(current: number, direction: 1 | -1): number {
+  return clampScale(Math.round((current + direction * MERMAID_SCALE_STEP) * 100) / 100);
+}
+
 let mermaid: MermaidApi | undefined;
 let initializedTheme: string | undefined;
 let renderId = 0;

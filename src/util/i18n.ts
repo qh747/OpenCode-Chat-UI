@@ -174,6 +174,10 @@ const en = {
   mermaidDiagram: "diagram",
   mermaidSource: "source",
   mermaidRenderFailed: "render failed",
+  mermaidZoomIn: "Zoom in",
+  mermaidZoomOut: "Zoom out",
+  mermaidZoomReset: "Reset zoom",
+  mermaidFullscreen: "Fullscreen",
 
   // context bar
   noGit: "no git",
@@ -420,6 +424,10 @@ const zhCn: Record<MessageKey, string> = {
   mermaidDiagram: "图表",
   mermaidSource: "源码",
   mermaidRenderFailed: "渲染失败",
+  mermaidZoomIn: "放大",
+  mermaidZoomOut: "缩小",
+  mermaidZoomReset: "重置缩放",
+  mermaidFullscreen: "全屏",
 
   // context bar
   noGit: "无 git",

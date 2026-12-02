@@ -654,7 +654,7 @@ body {
 .md-code pre {
   border-radius: 0;
 }
-/* mermaid block: rendered diagram with a source toggle */
+/* mermaid block: rendered diagram with zoom, fullscreen and a source toggle */
 .md-mermaid {
   margin: 0 0 13px;
   border: 1px solid var(--border);
@@ -664,8 +664,14 @@ body {
 .md-mermaid pre {
   border-radius: 0;
 }
-.md-mermaid .md-mermaid-toggle {
-  margin-left: auto;
+.md-mermaid .md-mermaid-toggle,
+.md-mermaid .md-mermaid-zoom-in,
+.md-mermaid .md-mermaid-zoom-out,
+.md-mermaid .md-mermaid-reset,
+.md-mermaid .md-mermaid-full,
+.preview-head .md-mermaid-zoom-in,
+.preview-head .md-mermaid-zoom-out,
+.preview-head .md-mermaid-reset {
   background: none;
   border: none;
   color: var(--muted);
@@ -673,11 +679,38 @@ body {
   font-size: inherit;
   letter-spacing: inherit;
   text-transform: inherit;
-  padding: 0;
+  padding: 0 4px;
   cursor: pointer;
 }
-.md-mermaid .md-mermaid-toggle:hover {
+.md-mermaid .md-mermaid-toggle:hover,
+.md-mermaid .md-mermaid-zoom-in:hover,
+.md-mermaid .md-mermaid-zoom-out:hover,
+.md-mermaid .md-mermaid-reset:hover,
+.md-mermaid .md-mermaid-full:hover,
+.preview-head .md-mermaid-zoom-in:hover,
+.preview-head .md-mermaid-zoom-out:hover,
+.preview-head .md-mermaid-reset:hover {
   color: var(--fg);
+}
+/* zoom + fullscreen exist only once the diagram view is on */
+.md-mermaid .md-mermaid-zoom-in,
+.md-mermaid .md-mermaid-zoom-out,
+.md-mermaid .md-mermaid-reset,
+.md-mermaid .md-mermaid-full {
+  display: none;
+}
+.md-mermaid[data-view="diagram"] .md-mermaid-zoom-in,
+.md-mermaid[data-view="diagram"] .md-mermaid-zoom-out,
+.md-mermaid[data-view="diagram"] .md-mermaid-reset,
+.md-mermaid[data-view="diagram"] .md-mermaid-full {
+  display: inline-block;
+}
+/* the first visible right-edge control carries the auto margin */
+.md-mermaid[data-view="diagram"] .md-mermaid-zoom-in {
+  margin-left: auto;
+}
+.md-mermaid[data-view="source"] .md-mermaid-toggle {
+  margin-left: auto;
 }
 .md-mermaid .md-code-copy {
   margin-left: 0;
@@ -705,13 +738,29 @@ body {
 }
 .md-mermaid-diagram {
   padding: 10px;
-  overflow-x: auto;
+  overflow: auto;
 }
 .md-mermaid-diagram svg {
   display: block;
   margin: 0 auto;
   max-width: 100%;
   height: auto;
+}
+/* a scaled diagram beats mermaid's inline max-width, and pans by drag */
+.md-mermaid[data-scaled] .md-mermaid-diagram {
+  cursor: grab;
+}
+.md-mermaid[data-scaled] .md-mermaid-diagram svg,
+.md-mermaid-full-body[data-scaled] svg {
+  max-width: none !important;
+}
+/* the fullscreen preview body fills the card and pans when scaled */
+.md-mermaid-full-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.md-mermaid-full-body[data-scaled] {
+  cursor: grab;
 }
 /* tables scroll inside their own frame instead of widening the panel */
 .md-table {

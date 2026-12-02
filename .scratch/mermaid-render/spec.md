@@ -46,7 +46,7 @@ deferred" in `.scratch/render-fidelity/spec.md` — narrowed to diagrams only.
 | Streaming | Show source while the part streams; render when the part completes |
 | Detection | Explicit ```mermaid fences only, case-insensitive; no auto-detection of untagged blocks |
 | Theme | Follow the VS Code theme (`vscode-dark`/`high-contrast` → mermaid `dark`, else `default`); re-render on theme change |
-| Large diagrams | Fit to message width; no zoom/pan |
+| Large diagrams | REVERSED 2026-12-03 (user-initiated upgrade): header +/−/percent buttons + drag pan in the chat frame (50%–400%, step 25%, wheel never hijacked), plus a fullscreen overlay opened from a header ⛶ button, closed the same three ways as the existing image/attachment previews (✕ / ESC / overlay click) |
 | Bundle cost | Accepted: full mermaid bundled into `dist/webview.js`. Measured 2026-12-03: mermaid ^12.4.1 (latest major at install; the accepted decision was "full bundle, no trimming" — the major version itself was not pinned), 383KB → 5.96MB raw, ~1.65MB gzip inside the VSIX. Over the ~3-4MB estimate quoted during grilling; recorded here rather than re-asked because the decision traded size away for robustness either way |
 
 ## Implementation shape
@@ -67,3 +67,13 @@ deferred" in `.scratch/render-fidelity/spec.md` — narrowed to diagrams only.
   and the source view is one click away.
 - The test build marks `mermaid` external (`esbuild.mjs`) so `out/tests.cjs`
   does not inline the diagram library.
+- Zoom/pan (issue 04): a `transform: scale()` never grows a scroll region,
+  so zooming sets the svg's own layout size (`viewBox × scale`) — real
+  layout, real scrollbars — and the frame's `[data-scaled]` marker pairs
+  with `max-width: none !important` to beat mermaid's inline max-width.
+  Drag pans via mousedown delegation + window mousemove/mouseup scrolling.
+- Fullscreen (issue 05): `MermaidFullscreen` mirrors the existing preview
+  overlays (`ImagePreview` in MessageList.tsx) — local state, fixed
+  `.preview-overlay`, ✕/ESC/overlay-click close, SVG re-rendered from the
+  `renderMermaid` cache rather than cloned (duplicate mermaid ids break
+  marker references).

@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useRef, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { t } from "../src/util/i18n";
-import { onMermaidThemeChange, renderMermaid, type DiagramResult } from "./mermaid";
+import {
+  MERMAID_SCALE_DEFAULT,
+  onMermaidThemeChange,
+  renderMermaid,
+  stepScale,
+  type DiagramResult,
+} from "./mermaid";
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -38,18 +44,25 @@ function stripUnsafe(html: string): string {
 /** Fenced code as marked renders it, before we wrap it with a header. */
 const CODE_BLOCK = /<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g;
 
+interface MermaidLabels {
+  copy: string;
+  mermaid: string;
+  zoomIn: string;
+  zoomOut: string;
+  reset: string;
+  full: string;
+}
+
 /**
  * Wrap code blocks in a header (language + copy) and tables in a scroll
  * container. Runs after sanitising, so the language it re-inserts is already
  * escaped. A completed mermaid block becomes a diagram frame instead: the
  * escaped source <pre> stays for the toggle, and the effect fills the
- * diagram container and flips the view.
+ * diagram container and flips the view. The header carries the toggle, the
+ * zoom trio (+/−/percent), the fullscreen button and copy; the zoom trio and
+ * fullscreen only exist in the diagram view (CSS hides them otherwise).
  */
-function decorate(
-  html: string,
-  labels: { copy: string; mermaid: string },
-  pendingMermaid: boolean,
-): string {
+function decorate(html: string, labels: MermaidLabels, pendingMermaid: boolean): string {
   return html
     .replace(
       CODE_BLOCK,
@@ -59,6 +72,10 @@ function decorate(
             `<div class="md-mermaid" data-mermaid-frame data-view="source">` +
             `<div class="md-code-head"><span class="md-code-lang">mermaid</span>` +
             `<span class="md-mermaid-hint"></span>` +
+            `<button class="md-mermaid-zoom-in" type="button" title="${labels.zoomIn}">+</button>` +
+            `<button class="md-mermaid-zoom-out" type="button" title="${labels.zoomOut}">−</button>` +
+            `<button class="md-mermaid-reset" type="button" title="${labels.reset}">100%</button>` +
+            `<button class="md-mermaid-full" type="button" title="${labels.full}">⛶</button>` +
             `<button class="md-mermaid-toggle" type="button">${labels.mermaid}</button>` +
             `<button class="md-code-copy" type="button">${labels.copy}</button></div>` +
             `<pre><code class="language-mermaid">${body}</code></pre>` +
@@ -87,6 +104,47 @@ function setMermaidView(frame: HTMLElement, view: MermaidView): void {
   }
 }
 
+/**
+ * Scale one rendered diagram. The svg's viewBox is mermaid's natural size, so
+ * zooming sets the svg's own layout size — a `transform: scale()` would not
+ * grow the scroll region, and `overflow: auto` on the pan container needs
+ * real layout to scroll. The default clears the inline overrides so the
+ * stylesheet's fit-to-width rule and mermaid's own max-width resume; a
+ * non-default scale marks the container `data-scaled`, which the CSS pairs
+ * with `max-width: none !important` (inline mermaid styles beat plain rules).
+ */
+function applyDiagramScale(container: HTMLElement, scale: number): void {
+  if (scale === MERMAID_SCALE_DEFAULT) {
+    delete container.dataset.scaled;
+  } else {
+    container.dataset.scaled = "true";
+  }
+  const svg = container.querySelector("svg");
+  if (!svg) {
+    return;
+  }
+  const viewBox = (svg as SVGSVGElement).viewBox?.baseVal;
+  if (!viewBox || !(viewBox.width > 0) || !(viewBox.height > 0)) {
+    return;
+  }
+  if (scale === MERMAID_SCALE_DEFAULT) {
+    svg.style.width = "";
+    svg.style.height = "";
+    return;
+  }
+  svg.style.width = `${Math.round(viewBox.width * scale)}px`;
+  svg.style.height = `${Math.round(viewBox.height * scale)}px`;
+}
+
+function applyFrameScale(frame: HTMLElement, scale: number): void {
+  frame.dataset.scale = String(scale);
+  const reset = frame.querySelector<HTMLElement>(".md-mermaid-reset");
+  if (reset) {
+    reset.textContent = `${Math.round(scale * 100)}%`;
+  }
+  applyDiagramScale(frame, scale);
+}
+
 function applyDiagramResult(frame: HTMLElement, result: DiagramResult): void {
   if (result.svg) {
     frame.removeAttribute("data-mermaid-error");
@@ -94,6 +152,8 @@ function applyDiagramResult(frame: HTMLElement, result: DiagramResult): void {
     if (diagram) {
       diagram.innerHTML = result.svg;
     }
+    // Keep the frame's zoom through theme re-renders.
+    applyFrameScale(frame, Number(frame.dataset.scale) || MERMAID_SCALE_DEFAULT);
     setMermaidView(frame, "diagram");
     return;
   }
@@ -108,16 +168,145 @@ function applyDiagramResult(frame: HTMLElement, result: DiagramResult): void {
   }
 }
 
+/**
+ * Drag-to-pan for a scaled diagram: grab the starting scroll position and
+ * pointer, then scroll with the pointer until mouseup. Listeners live only
+ * for the drag, not per component mount.
+ */
+function startDiagramPan(container: HTMLElement, startX: number, startY: number): void {
+  const scrollLeft = container.scrollLeft;
+  const scrollTop = container.scrollTop;
+  const onMove = (event: globalThis.MouseEvent) => {
+    container.scrollLeft = scrollLeft - (event.clientX - startX);
+    container.scrollTop = scrollTop - (event.clientY - startY);
+  };
+  const onUp = () => {
+    container.style.cursor = "";
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+  };
+  container.style.cursor = "grabbing";
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+}
+
+/** The diagram preview: one diagram over the whole panel, closed like the image preview. */
+export function MermaidFullscreen({ source, onClose }: { source: string; onClose: () => void }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef(MERMAID_SCALE_DEFAULT);
+  const [scale, setScale] = useState(MERMAID_SCALE_DEFAULT);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+  }, [scale]);
+
+  // Escape closes even when focus sits elsewhere (ImagePreview pattern).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // The SVG comes from the render cache; cloning the frame's copy would
+  // duplicate mermaid's internal ids and break marker references.
+  useEffect(() => {
+    let cancelled = false;
+    void renderMermaid(source).then((result) => {
+      if (cancelled || !bodyRef.current) {
+        return;
+      }
+      bodyRef.current.innerHTML = result.svg ?? "";
+      applyDiagramScale(bodyRef.current, scaleRef.current);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
+
+  useEffect(() => {
+    if (bodyRef.current) {
+      applyDiagramScale(bodyRef.current, scale);
+    }
+  }, [scale]);
+
+  return (
+    <div className="preview-overlay" onClick={onClose}>
+      <div className="preview-card" onClick={(event) => event.stopPropagation()}>
+        <div className="preview-head">
+          <span className="preview-name">mermaid</span>
+          <button
+            className="md-mermaid-zoom-in"
+            type="button"
+            title={t("mermaidZoomIn")}
+            onClick={() => setScale(stepScale(scale, 1))}
+          >
+            +
+          </button>
+          <button
+            className="md-mermaid-zoom-out"
+            type="button"
+            title={t("mermaidZoomOut")}
+            onClick={() => setScale(stepScale(scale, -1))}
+          >
+            −
+          </button>
+          <button
+            className="md-mermaid-reset"
+            type="button"
+            title={t("mermaidZoomReset")}
+            onClick={() => setScale(MERMAID_SCALE_DEFAULT)}
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <span className="spacer" />
+          <button className="preview-close" onClick={onClose} title={t("closePreview")}>
+            ×
+          </button>
+        </div>
+        <div
+          ref={bodyRef}
+          className="preview-body md-mermaid-full-body"
+          onMouseDown={(event) => {
+            // Only a scaled diagram pans; at 100% it fits and the default
+            // interaction (no drag) stays.
+            if (scale === MERMAID_SCALE_DEFAULT || !bodyRef.current) {
+              return;
+            }
+            event.preventDefault();
+            startDiagramPan(bodyRef.current, event.clientX, event.clientY);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /** Markdown renderer, sanitized for the webview CSP. */
 export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermaid }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState<string | null>(null);
 
   const html = useMemo(() => {
     const raw = marked.parse(text) as string;
     const sanitized = purifier
       ? purifier.sanitize(raw, { FORBID_TAGS: ["style", "form", "input", "iframe"] })
       : stripUnsafe(raw);
-    return decorate(sanitized, { copy: t("copy"), mermaid: t("mermaidDiagram") }, pendingMermaid === true);
+    return decorate(
+      sanitized,
+      {
+        copy: t("copy"),
+        mermaid: t("mermaidDiagram"),
+        zoomIn: t("mermaidZoomIn"),
+        zoomOut: t("mermaidZoomOut"),
+        reset: t("mermaidZoomReset"),
+        full: t("mermaidFullscreen"),
+      },
+      pendingMermaid === true,
+    );
   }, [text, pendingMermaid]);
 
   // The diagram frames come out of `dangerouslySetInnerHTML`; fill them once
@@ -161,6 +350,35 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
     if (!target) {
       return;
     }
+    const mermaidZoom = target.closest<HTMLElement>(
+      ".md-mermaid-zoom-in, .md-mermaid-zoom-out, .md-mermaid-reset",
+    );
+    if (mermaidZoom) {
+      const frame = mermaidZoom.closest<HTMLElement>("[data-mermaid-frame]");
+      if (frame) {
+        const current = Number(frame.dataset.scale) || MERMAID_SCALE_DEFAULT;
+        applyFrameScale(
+          frame,
+          mermaidZoom.classList.contains("md-mermaid-reset")
+            ? MERMAID_SCALE_DEFAULT
+            : stepScale(current, mermaidZoom.classList.contains("md-mermaid-zoom-in") ? 1 : -1),
+        );
+      }
+      return;
+    }
+    const mermaidFull = target.closest<HTMLElement>(".md-mermaid-full");
+    if (mermaidFull) {
+      const frame = mermaidFull.closest<HTMLElement>("[data-mermaid-frame]");
+      // A failed frame has no diagram to show; its fullscreen button is
+      // hidden in the error state, and this guard holds the line.
+      if (frame?.querySelector(".md-mermaid-diagram svg")) {
+        const source = frame.querySelector("code")?.textContent ?? "";
+        if (source.trim()) {
+          setFullscreen(source);
+        }
+      }
+      return;
+    }
     const mermaidToggle = target.closest<HTMLElement>(".md-mermaid-toggle");
     if (mermaidToggle) {
       const frame = mermaidToggle.closest<HTMLElement>("[data-mermaid-frame]");
@@ -197,12 +415,33 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
     }
   };
 
+  const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    const container = target?.closest<HTMLElement>(".md-mermaid-diagram");
+    // Only a scaled diagram pans; at fit-to-width the default interaction
+    // (selection, nothing to scroll) stays.
+    if (
+      !container ||
+      container.closest<HTMLElement>("[data-mermaid-frame]")?.dataset.scaled !== "true"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    startDiagramPan(container, event.clientX, event.clientY);
+  };
+
   return (
-    <div
-      ref={rootRef}
-      className={className ? `md ${className}` : "md"}
-      onClick={handleClick}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={rootRef}
+        className={className ? `md ${className}` : "md"}
+        onClick={handleClick}
+        onMouseDown={handleMouseDown}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {fullscreen !== null && (
+        <MermaidFullscreen source={fullscreen} onClose={() => setFullscreen(null)} />
+      )}
+    </>
   );
 }

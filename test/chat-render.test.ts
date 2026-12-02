@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageList } from "../webview-ui/MessageList";
+import { MermaidFullscreen } from "../webview-ui/Markdown";
 import type { AssistantContent, MessageInfo } from "../src/opencode/types";
 
 function render(messages: MessageInfo[], busy = false): string {
@@ -210,5 +211,31 @@ describe("transcript rendering", () => {
       ]),
     ]);
     assert.match(reloaded, /md-mermaid/);
+  });
+
+  test("mermaid frames carry zoom, reset and fullscreen controls", () => {
+    const html = render([
+      assistantMessage([{ type: "text", text: "```mermaid\ngraph TD\nA-->B\n```" }]),
+    ]);
+
+    assert.match(html, /md-mermaid-zoom-in/);
+    assert.match(html, /md-mermaid-zoom-out/);
+    assert.match(html, /md-mermaid-reset/);
+    assert.match(html, /md-mermaid-full/);
+    // reset 按钮显示当前缩放百分比
+    assert.match(html, /100%/);
+  });
+
+  test("the fullscreen overlay mirrors the image preview, with the same controls", () => {
+    const html = renderToStaticMarkup(
+      createElement(MermaidFullscreen, { source: "graph TD\nA-->B", onClose: () => {} }),
+    );
+
+    assert.match(html, /preview-overlay/);
+    assert.match(html, /preview-close/);
+    // t("closePreview") 的 en 文本 = "Close (Esc)"。
+    assert.match(html, /Close \(Esc\)/);
+    assert.match(html, /md-mermaid-zoom-in/);
+    assert.match(html, /md-mermaid-reset/);
   });
 });

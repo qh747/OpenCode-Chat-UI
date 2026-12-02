@@ -43,6 +43,7 @@ import "./manager.test";
 import "./message-attachments.test";
 import "./messages-order.test";
 import "./mention-trigger.test";
+import "./mermaid-scale.test";
 import "./history-menu.test";
 import "./model-group.test";
 import "./model-picker.test";

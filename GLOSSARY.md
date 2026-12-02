@@ -16,6 +16,9 @@ The transcript's own record of which model produced what: the start marker at th
 **Jump-to-bottom pill**
 The floating ↓ button at the transcript's bottom edge: two notches of downward wheel while away from the bottom (touchpads count by actual scroll distance) surface it, clicking it scrolls to the latest content, and reaching the bottom or a session switch hides it. An upward wheel resets the count but not a pill already shown. Distinct from the stick-to-bottom rule, which keeps the view pinned while content grows — the pill only exists once the user has scrolled away.
 
+**Diagram preview**
+A rendered diagram shown over the whole panel, larger than its chat frame: opened from the diagram's own header, closed the same three ways as the image preview (the ✕, the Escape key, a click on the dimmed area around it). Inside, the diagram carries the same zoom and pan as its chat frame. Distinct from the chat frame's rendered diagram, which sits inside the transcript's scrolling instead of covering it.
+
 **Session**
 One conversation thread with the agent, scoped to a project directory. Identified by a server-assigned ID; has a title, cost, token usage and timestamps. Created lazily on first message or explicitly via "New Session".
 
