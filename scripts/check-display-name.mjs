@@ -33,6 +33,11 @@ if (!displayName) {
 
 const norm = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
+// 自己的列表不算冲突：扩展发布过一次后，Marketplace 查询会返回它
+// 自己的条目，更新版本复用同名是合法路径（实证：0.4.26 打包时
+// quhan.opencode-plugin [OpenCode Chat UI] 自撞拦截）。
+const ownId = `${pkg.publisher}.${pkg.name}`.toLowerCase();
+
 const res = await fetch(
   "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
   {
@@ -65,6 +70,9 @@ const exact = [];
 const prefixes = [];
 for (const ext of extensions) {
   const id = `${ext.publisher?.publisherName ?? "?"}.${ext.extensionName ?? "?"}`;
+  if (id.toLowerCase() === ownId) {
+    continue;
+  }
   const normExisting = norm(ext.displayName ?? "");
   if (normExisting === normNew) {
     exact.push(`${id}  [${ext.displayName}]`);
