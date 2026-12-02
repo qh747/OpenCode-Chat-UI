@@ -20,7 +20,8 @@ export type DiagramResult = { svg?: string; error?: boolean };
 export const MERMAID_SCALE_DEFAULT = 1;
 export const MERMAID_SCALE_MIN = 0.5;
 export const MERMAID_SCALE_MAX = 4;
-export const MERMAID_SCALE_STEP = 0.25;
+// 25% 一档试跑后用户反馈过大（2026-12-03），收敛到常规缩放档位 10%。
+export const MERMAID_SCALE_STEP = 0.1;
 
 export function clampScale(value: number): number {
   const rounded = Math.round(value * 100) / 100;

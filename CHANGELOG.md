@@ -2,7 +2,7 @@
 
 ## 0.4.28
 
-- Diagram zooming got quieter and got a wheel. The mermaid frame's percent-readout button (which also reset to 100%) is gone from both the chat frame and the fullscreen preview — the header keeps +/−, and getting back to 100% is simply stepping back. Ctrl/Cmd+wheel over a rendered diagram now zooms it one 25% grid notch per notch, in the chat frame and in the fullscreen preview alike; a plain wheel is never captured and stays the chat's scrolling, and the wheel listeners are native non-passive ones because React's synthetic onWheel cannot preventDefault. (Spec: `.scratch/mermaid-render/spec.md`.)
+- Diagram zooming got quieter and got a wheel. The mermaid frame's percent-readout button (which also reset to 100%) is gone from both the chat frame and the fullscreen preview — the header keeps +/−, and getting back to 100% is simply stepping back. Ctrl/Cmd+wheel over a rendered diagram now zooms it one 10% grid notch per notch, in the chat frame and in the fullscreen preview alike; a plain wheel is never captured and stays the chat's scrolling, and the wheel listeners are native non-passive ones because React's synthetic onWheel cannot preventDefault. (Spec: `.scratch/mermaid-render/spec.md`.)
 
 ## 0.4.27
 

@@ -42,3 +42,8 @@ Status: ready-for-agent
 - Standards 软违规修复：全屏用例第二处翻转断言补注释（新世界观 + 2026-12-03 出处），对齐 CODING_STANDARDS 翻断言注释要求。
 - Spec 轴 (b) 边缘项经核实不成立：source 视图的图容器 display:none，不参与 hit-testing，ctrl+滚轮事件到不了它——guard 不会被命中，不改。
 - Duplicated Code（两份 onWheel 的 ctrl 守卫+方向解码）与 Divergent Change（effect 兼管渲染+滚轮）：前者仓库已背书跨轨不抽共享抽象，后者程度轻且挂现有 effect 是设计选择，均不改。
+
+**2026-12-03 步进收敛（用户验证 0.4.28 后反馈）**：
+
+- 「一次的比例太大」：步进 25%→10%（`MERMAID_SCALE_STEP`），+/− 与 Ctrl+滚轮同网格随之变细；0.5–4 范围不变。版本号按用户指示保持 0.4.28 不变，CHANGELOG 0.4.28 条目措辞同步改为 10%（该版本尚未发布，如实描述随发行为）。
+- 红绿：mermaid-scale 断言先改 10% 网格跑红（2 步进用例）→ 常量改 0.1 → 绿。

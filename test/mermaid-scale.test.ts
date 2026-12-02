@@ -11,16 +11,16 @@ import {
 } from "../webview-ui/mermaid";
 
 describe("mermaid 缩放纯函数（工票 04）", () => {
-  test("默认 100%，步进 25%，范围 50%–400%", () => {
+  test("默认 100%，步进 10%，范围 50%–400%", () => {
     assert.equal(MERMAID_SCALE_DEFAULT, 1);
-    assert.equal(MERMAID_SCALE_STEP, 0.25);
+    assert.equal(MERMAID_SCALE_STEP, 0.1);
     assert.equal(MERMAID_SCALE_MIN, 0.5);
     assert.equal(MERMAID_SCALE_MAX, 4);
   });
 
   test("步进沿网格移动", () => {
-    assert.equal(stepScale(1, 1), 1.25);
-    assert.equal(stepScale(1.25, -1), 1);
+    assert.equal(stepScale(1, 1), 1.1);
+    assert.equal(stepScale(1.1, -1), 1);
   });
 
   test("边界钳制不越界", () => {
@@ -32,11 +32,11 @@ describe("mermaid 缩放纯函数（工票 04）", () => {
 
   test("浮点噪声被吸收：连步到顶到底，值精确落在网格上", () => {
     let scale = 1;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 30; i++) {
       scale = stepScale(scale, 1);
     }
     assert.equal(scale, 4);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 35; i++) {
       scale = stepScale(scale, -1);
     }
     assert.equal(scale, 0.5);
