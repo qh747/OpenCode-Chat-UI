@@ -654,6 +654,65 @@ body {
 .md-code pre {
   border-radius: 0;
 }
+/* mermaid block: rendered diagram with a source toggle */
+.md-mermaid {
+  margin: 0 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.md-mermaid pre {
+  border-radius: 0;
+}
+.md-mermaid .md-mermaid-toggle {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.md-mermaid .md-mermaid-toggle:hover {
+  color: var(--fg);
+}
+.md-mermaid .md-code-copy {
+  margin-left: 0;
+}
+/* render failure: keep the source view, name the reason, drop the toggle */
+.md-mermaid-hint {
+  display: none;
+  color: var(--danger);
+}
+.md-mermaid[data-mermaid-error] .md-mermaid-hint {
+  display: inline;
+}
+.md-mermaid[data-mermaid-error] .md-mermaid-toggle {
+  display: none;
+}
+.md-mermaid[data-mermaid-error] .md-code-copy {
+  margin-left: auto;
+}
+/* the two views share the frame */
+.md-mermaid[data-view="source"] .md-mermaid-diagram {
+  display: none;
+}
+.md-mermaid[data-view="diagram"] pre {
+  display: none;
+}
+.md-mermaid-diagram {
+  padding: 10px;
+  overflow-x: auto;
+}
+.md-mermaid-diagram svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
 /* tables scroll inside their own frame instead of widening the panel */
 .md-table {
   margin: 0 0 13px;

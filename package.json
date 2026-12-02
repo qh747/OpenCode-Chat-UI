@@ -227,6 +227,7 @@
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.1",
     "marked": "^15.0.0",
+    "mermaid": "^12.4.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "^5.7.0",

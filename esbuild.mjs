@@ -59,9 +59,11 @@ const testBuild = {
   format: "cjs",
   platform: "node",
   target: "node20",
-  external: ["vscode", "jsdom"],
+  external: ["vscode", "jsdom", "mermaid"],
   // git.ts 单测需要运行时 vscode API：alias 到测试替身模块（类型检查仍用 @types/vscode）。
   alias: { vscode: path.join(root, "test", "vscode-stub.ts") },
+  // mermaid 只在 webview effect 里懒加载；静态标记测试不会执行它，
+  // external 避免 ~3MB 图表库被内联进 out/tests.cjs。
   mainFields: ["module", "main"],
   sourcemap: false,
   minify: true,

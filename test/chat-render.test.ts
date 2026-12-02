@@ -5,11 +5,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MessageList } from "../webview-ui/MessageList";
 import type { AssistantContent, MessageInfo } from "../src/opencode/types";
 
-function render(messages: MessageInfo[]): string {
+function render(messages: MessageInfo[], busy = false): string {
   return renderToStaticMarkup(
     createElement(MessageList, {
       messages,
-      busy: false,
+      busy,
       hasEarlier: false,
       loadingEarlier: false,
       onRewind: () => {},
@@ -143,5 +143,72 @@ describe("transcript rendering", () => {
 
     assert.match(html, /md-code-copy/);
     assert.match(html, /md-table/);
+  });
+
+  test("mermaid blocks get a diagram frame that keeps the source", () => {
+    const html = render([
+      assistantMessage([{ type: "text", text: "```mermaid\ngraph TD\nA-->B\n```" }]),
+    ]);
+
+    assert.match(html, /md-mermaid/);
+    assert.match(html, /data-mermaid-frame/);
+    assert.match(html, /graph TD/);
+    assert.match(html, /md-mermaid-toggle/);
+    assert.doesNotMatch(html, /class="md-code"/);
+  });
+
+  test("the mermaid language match is case-insensitive", () => {
+    const html = render([
+      assistantMessage([{ type: "text", text: "```MERMAID\ngraph TD\nA-->B\n```" }]),
+    ]);
+
+    assert.match(html, /md-mermaid/);
+  });
+
+  test("a streaming part keeps mermaid as a plain code block", () => {
+    const html = render(
+      [assistantMessage([{ type: "text", text: "```mermaid\ngraph TD\nA-->B\n```" }])],
+      true,
+    );
+
+    assert.match(html, /md-code-copy/);
+    assert.doesNotMatch(html, /md-mermaid/);
+  });
+
+  test("while streaming only the last part holds back its mermaid frame", () => {
+    const html = render(
+      [
+        assistantMessage([
+          { type: "text", text: "```mermaid\ngraph TD\nA-->B\n```" },
+          { type: "text", text: "still writing" },
+        ]),
+      ],
+      true,
+    );
+
+    assert.match(html, /md-mermaid/);
+  });
+
+  test("reasoning holds mermaid while streaming, renders without completed on reload", () => {
+    // Live: the message is busy and the reasoning part has no completed time
+    // yet, so its fence may be unclosed.
+    const live = render(
+      [
+        assistantMessage([
+          { type: "reasoning", text: "```mermaid\ngraph TD\nA-->B\n```", time: { created: 100 } },
+        ]),
+      ],
+      true,
+    );
+    assert.doesNotMatch(live, /md-mermaid/);
+
+    // Reloaded history: the message is finished, the reasoning part never got
+    // a completed time (interrupted turn) — the block must still render.
+    const reloaded = render([
+      assistantMessage([
+        { type: "reasoning", text: "```mermaid\ngraph TD\nA-->B\n```", time: { created: 100 } },
+      ]),
+    ]);
+    assert.match(reloaded, /md-mermaid/);
   });
 });

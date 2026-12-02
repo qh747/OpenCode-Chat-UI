@@ -170,6 +170,11 @@ const en = {
   copy: "copy",
   copied: "copied",
 
+  // mermaid diagram block
+  mermaidDiagram: "diagram",
+  mermaidSource: "source",
+  mermaidRenderFailed: "render failed",
+
   // context bar
   noGit: "no git",
   noDir: "no dir",
@@ -410,6 +415,11 @@ const zhCn: Record<MessageKey, string> = {
   // markdown code block
   copy: "复制",
   copied: "已复制",
+
+  // mermaid diagram block
+  mermaidDiagram: "图表",
+  mermaidSource: "源码",
+  mermaidRenderFailed: "渲染失败",
 
   // context bar
   noGit: "无 git",

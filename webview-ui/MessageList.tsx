@@ -144,7 +144,13 @@ function ToolRow({ part }: { part: Extract<AssistantContent, { type: "tool" }> }
   );
 }
 
-function ThinkingRow({ part }: { part: Extract<AssistantContent, { type: "reasoning" }> }) {
+function ThinkingRow({
+  part,
+  streaming,
+}: {
+  part: Extract<AssistantContent, { type: "reasoning" }>;
+  streaming: boolean;
+}) {
   const created = part.time?.created;
   const completed = part.time?.completed;
   const seconds =
@@ -160,7 +166,14 @@ function ThinkingRow({ part }: { part: Extract<AssistantContent, { type: "reason
         <span className="tool-row-chev">›</span>
       </summary>
       <div className="tool-row-body">
-        <Markdown text={stripTrailingMarkers(part.text)} className="thinking-body" />
+        <Markdown
+          text={stripTrailingMarkers(part.text)}
+          className="thinking-body"
+          // While the message streams, a reasoning part without `completed`
+          // may still be growing; a finished message's part lacks `completed`
+          // only because the turn was interrupted, and renders normally.
+          pendingMermaid={streaming && completed === undefined}
+        />
       </div>
     </details>
   );
@@ -198,18 +211,29 @@ function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode }: Assista
             return null;
           }
           const isLast = index === assistant.content.length - 1;
+          // The last part is the one still growing while streaming; its
+          // mermaid fences may be unclosed, so they stay plain code until
+          // the part completes.
+          const pending = isLast && streaming;
           return (
             <Markdown
               key={`${assistant.id}:text:${ordinals[index]}`}
               text={text}
-              className={isLast && streaming ? "streaming" : ""}
+              className={pending ? "streaming" : ""}
+              pendingMermaid={pending}
               onOpenUrl={onOpenUrl}
               onCopyCode={onCopyCode}
             />
           );
         }
         if (part.type === "reasoning") {
-          return <ThinkingRow key={`${assistant.id}:reasoning:${ordinals[index]}`} part={part} />;
+          return (
+            <ThinkingRow
+              key={`${assistant.id}:reasoning:${ordinals[index]}`}
+              part={part}
+              streaming={streaming}
+            />
+          );
         }
         return <ToolRow key={part.id} part={part} />;
       })}
