@@ -49,7 +49,6 @@ interface MermaidLabels {
   mermaid: string;
   zoomIn: string;
   zoomOut: string;
-  reset: string;
   full: string;
 }
 
@@ -59,7 +58,7 @@ interface MermaidLabels {
  * escaped. A completed mermaid block becomes a diagram frame instead: the
  * escaped source <pre> stays for the toggle, and the effect fills the
  * diagram container and flips the view. The header carries the toggle, the
- * zoom trio (+/−/percent), the fullscreen button and copy; the zoom trio and
+ * zoom pair (+/−), the fullscreen button and copy; the zoom pair and
  * fullscreen only exist in the diagram view (CSS hides them otherwise).
  */
 function decorate(html: string, labels: MermaidLabels, pendingMermaid: boolean): string {
@@ -74,7 +73,6 @@ function decorate(html: string, labels: MermaidLabels, pendingMermaid: boolean):
             `<span class="md-mermaid-hint"></span>` +
             `<button class="md-mermaid-zoom-in" type="button" title="${labels.zoomIn}">+</button>` +
             `<button class="md-mermaid-zoom-out" type="button" title="${labels.zoomOut}">−</button>` +
-            `<button class="md-mermaid-reset" type="button" title="${labels.reset}">100%</button>` +
             `<button class="md-mermaid-full" type="button" title="${labels.full}">⛶</button>` +
             `<button class="md-mermaid-toggle" type="button">${labels.mermaid}</button>` +
             `<button class="md-code-copy" type="button">${labels.copy}</button></div>` +
@@ -138,10 +136,6 @@ function applyDiagramScale(container: HTMLElement, scale: number): void {
 
 function applyFrameScale(frame: HTMLElement, scale: number): void {
   frame.dataset.scale = String(scale);
-  const reset = frame.querySelector<HTMLElement>(".md-mermaid-reset");
-  if (reset) {
-    reset.textContent = `${Math.round(scale * 100)}%`;
-  }
   applyDiagramScale(frame, scale);
 }
 
@@ -233,6 +227,29 @@ export function MermaidFullscreen({ source, onClose }: { source: string; onClose
     }
   }, [scale]);
 
+  // Ctrl/Cmd+wheel zooms on the same 25% grid as the buttons. React's
+  // synthetic onWheel is passive, so this is a native non-passive listener
+  // — preventDefault needs it to stop the page zoom.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) {
+      return;
+    }
+    const onWheel = (event: globalThis.WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+      // The overlay lives inside the scroll-area subtree; without
+      // stopPropagation the notch still reaches jump-bottom's React
+      // onWheel and counts toward the pill.
+      event.preventDefault();
+      event.stopPropagation();
+      setScale(stepScale(scaleRef.current, event.deltaY < 0 ? 1 : -1));
+    };
+    body.addEventListener("wheel", onWheel, { passive: false });
+    return () => body.removeEventListener("wheel", onWheel);
+  }, []);
+
   return (
     <div className="preview-overlay" onClick={onClose}>
       <div className="preview-card" onClick={(event) => event.stopPropagation()}>
@@ -253,14 +270,6 @@ export function MermaidFullscreen({ source, onClose }: { source: string; onClose
             onClick={() => setScale(stepScale(scale, -1))}
           >
             −
-          </button>
-          <button
-            className="md-mermaid-reset"
-            type="button"
-            title={t("mermaidZoomReset")}
-            onClick={() => setScale(MERMAID_SCALE_DEFAULT)}
-          >
-            {Math.round(scale * 100)}%
           </button>
           <span className="spacer" />
           <button className="preview-close" onClick={onClose} title={t("closePreview")}>
@@ -302,7 +311,6 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
         mermaid: t("mermaidDiagram"),
         zoomIn: t("mermaidZoomIn"),
         zoomOut: t("mermaidZoomOut"),
-        reset: t("mermaidZoomReset"),
         full: t("mermaidFullscreen"),
       },
       pendingMermaid === true,
@@ -338,9 +346,28 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
       }
     };
     renderAll();
+    // Ctrl/Cmd+wheel over a diagram zooms on the same 25% grid. React's
+    // synthetic onWheel is passive, so this is a native non-passive listener;
+    // stopPropagation also keeps jump-bottom's pill from counting the notch.
+    const onWheel = (event: globalThis.WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+      const container = (event.target as HTMLElement).closest<HTMLElement>(".md-mermaid-diagram");
+      const frame = container?.closest<HTMLElement>("[data-mermaid-frame]");
+      if (!container || !frame) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const current = Number(frame.dataset.scale) || MERMAID_SCALE_DEFAULT;
+      applyFrameScale(frame, stepScale(current, event.deltaY < 0 ? 1 : -1));
+    };
+    root.addEventListener("wheel", onWheel, { passive: false });
     const off = onMermaidThemeChange(renderAll);
     return () => {
       cancelled = true;
+      root.removeEventListener("wheel", onWheel);
       off();
     };
   }, [html]);
@@ -350,18 +377,14 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
     if (!target) {
       return;
     }
-    const mermaidZoom = target.closest<HTMLElement>(
-      ".md-mermaid-zoom-in, .md-mermaid-zoom-out, .md-mermaid-reset",
-    );
+    const mermaidZoom = target.closest<HTMLElement>(".md-mermaid-zoom-in, .md-mermaid-zoom-out");
     if (mermaidZoom) {
       const frame = mermaidZoom.closest<HTMLElement>("[data-mermaid-frame]");
       if (frame) {
         const current = Number(frame.dataset.scale) || MERMAID_SCALE_DEFAULT;
         applyFrameScale(
           frame,
-          mermaidZoom.classList.contains("md-mermaid-reset")
-            ? MERMAID_SCALE_DEFAULT
-            : stepScale(current, mermaidZoom.classList.contains("md-mermaid-zoom-in") ? 1 : -1),
+          stepScale(current, mermaidZoom.classList.contains("md-mermaid-zoom-in") ? 1 : -1),
         );
       }
       return;

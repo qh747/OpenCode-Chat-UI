@@ -667,11 +667,9 @@ body {
 .md-mermaid .md-mermaid-toggle,
 .md-mermaid .md-mermaid-zoom-in,
 .md-mermaid .md-mermaid-zoom-out,
-.md-mermaid .md-mermaid-reset,
 .md-mermaid .md-mermaid-full,
 .preview-head .md-mermaid-zoom-in,
-.preview-head .md-mermaid-zoom-out,
-.preview-head .md-mermaid-reset {
+.preview-head .md-mermaid-zoom-out {
   background: none;
   border: none;
   color: var(--muted);
@@ -685,23 +683,19 @@ body {
 .md-mermaid .md-mermaid-toggle:hover,
 .md-mermaid .md-mermaid-zoom-in:hover,
 .md-mermaid .md-mermaid-zoom-out:hover,
-.md-mermaid .md-mermaid-reset:hover,
 .md-mermaid .md-mermaid-full:hover,
 .preview-head .md-mermaid-zoom-in:hover,
-.preview-head .md-mermaid-zoom-out:hover,
-.preview-head .md-mermaid-reset:hover {
+.preview-head .md-mermaid-zoom-out:hover {
   color: var(--fg);
 }
 /* zoom + fullscreen exist only once the diagram view is on */
 .md-mermaid .md-mermaid-zoom-in,
 .md-mermaid .md-mermaid-zoom-out,
-.md-mermaid .md-mermaid-reset,
 .md-mermaid .md-mermaid-full {
   display: none;
 }
 .md-mermaid[data-view="diagram"] .md-mermaid-zoom-in,
 .md-mermaid[data-view="diagram"] .md-mermaid-zoom-out,
-.md-mermaid[data-view="diagram"] .md-mermaid-reset,
 .md-mermaid[data-view="diagram"] .md-mermaid-full {
   display: inline-block;
 }

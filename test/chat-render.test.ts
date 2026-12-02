@@ -213,17 +213,17 @@ describe("transcript rendering", () => {
     assert.match(reloaded, /md-mermaid/);
   });
 
-  test("mermaid frames carry zoom, reset and fullscreen controls", () => {
+  test("mermaid frames carry zoom and fullscreen controls, no percent readout", () => {
     const html = render([
       assistantMessage([{ type: "text", text: "```mermaid\ngraph TD\nA-->B\n```" }]),
     ]);
 
     assert.match(html, /md-mermaid-zoom-in/);
     assert.match(html, /md-mermaid-zoom-out/);
-    assert.match(html, /md-mermaid-reset/);
     assert.match(html, /md-mermaid-full/);
-    // reset 按钮显示当前缩放百分比
-    assert.match(html, /100%/);
+    // 重置按钮连同百分比读数一起移除（2026-12-03 交互改进）
+    assert.doesNotMatch(html, /md-mermaid-reset/);
+    assert.doesNotMatch(html, /100%/);
   });
 
   test("the fullscreen overlay mirrors the image preview, with the same controls", () => {
@@ -236,6 +236,7 @@ describe("transcript rendering", () => {
     // t("closePreview") 的 en 文本 = "Close (Esc)"。
     assert.match(html, /Close \(Esc\)/);
     assert.match(html, /md-mermaid-zoom-in/);
-    assert.match(html, /md-mermaid-reset/);
+    // 重置按钮随百分比读数一并移除（2026-12-03 交互改进）。
+    assert.doesNotMatch(html, /md-mermaid-reset/);
   });
 });

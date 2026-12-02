@@ -176,7 +176,6 @@ const en = {
   mermaidRenderFailed: "render failed",
   mermaidZoomIn: "Zoom in",
   mermaidZoomOut: "Zoom out",
-  mermaidZoomReset: "Reset zoom",
   mermaidFullscreen: "Fullscreen",
 
   // context bar
@@ -426,7 +425,6 @@ const zhCn: Record<MessageKey, string> = {
   mermaidRenderFailed: "渲染失败",
   mermaidZoomIn: "放大",
   mermaidZoomOut: "缩小",
-  mermaidZoomReset: "重置缩放",
   mermaidFullscreen: "全屏",
 
   // context bar

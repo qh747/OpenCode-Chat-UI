@@ -27,3 +27,18 @@ Status: ready-for-agent
 - 主题重渲保留缩放：`applyDiagramResult` 注入后按 `frame.dataset.scale` 复放（审查 (b) 项，与 Theme 决策自洽，保留）。
 - 审查判断题处置：拖拽守卫与 +/− 解码在"事件委托 vs React"两轨各一份——仓库既有双轨架构（帧内 dangerouslySetInnerHTML 只能委托、全屏组件是 React 树），跨轨抽共享抽象加间接层，不做。
 - `applySvgScale` 审查改名 `applyDiagramScale`（它同时置容器 data-scaled，旧名只提 svg 名不达意）。
+
+**2026-12-03 交互改进（用户发起，grilling 四问确认）**：
+
+- 删除头部百分比/重置按钮（`md-mermaid-reset` 整个移除，+/− 保留，回 100% 靠步进拧回）；`mermaidZoomReset` i18n 键 en/zh-cn 同删。
+- 新增 Ctrl/Cmd+滚轮缩放，**对话框与全屏弹窗双面生效**，每格 25% 与按钮同一 0.5–4 网格。
+- **passive 陷阱**：React 合成 onWheel 是 passive 的（React 17+ 根委托），preventDefault 无效——滚轮挂原生非 passive 监听（聊天帧挂现有 mermaid effect 内 root 上、随 cleanup 移除；全屏挂 body 上）；原生阶段 stopPropagation 同时拦住 jump-bottom 胶囊对 ctrl+滚轮的计数。
+- 红绿：chat-render 两条断言改 doesNotMatch /md-mermaid-reset/ 与 /100%/ 先红（按钮仍在 markup）→ 删 decorate/applyFrameScale/handleClick 三处 reset 路径 + 双面滚轮 → 绿。
+- 0.4.27 的 CHANGELOG 描述已过时（写有 percent 按钮）；归版按用户决策 bump 0.4.28 独立条目，0.4.27 原样归档不回改。
+
+**2026-12-03 code-review 处置（双轴）**：
+
+- Spec 轴真 bug 修复：全屏 wheel 初版只 preventDefault 未 stopPropagation——overlay 在 scroll-area 子树内，ctrl+滚轮仍冒泡到 React 根委托、app.tsx 胶囊照常计数（全屏内下滚两格即弹胶囊），违背「双面拦截」口径。补 stopPropagation（聊天帧侧本就正确）。原生监听行为 renderToStaticMarkup 不可测，以 review + 手动 E2E 为最近回归线。
+- Standards 软违规修复：全屏用例第二处翻转断言补注释（新世界观 + 2026-12-03 出处），对齐 CODING_STANDARDS 翻断言注释要求。
+- Spec 轴 (b) 边缘项经核实不成立：source 视图的图容器 display:none，不参与 hit-testing，ctrl+滚轮事件到不了它——guard 不会被命中，不改。
+- Duplicated Code（两份 onWheel 的 ctrl 守卫+方向解码）与 Divergent Change（effect 兼管渲染+滚轮）：前者仓库已背书跨轨不抽共享抽象，后者程度轻且挂现有 effect 是设计选择，均不改。
