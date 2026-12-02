@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.26
+
+- Mermaid diagrams render in the chat. A ```mermaid fenced block used to appear as raw source text like any other code block; it now renders as a diagram by default, with a header button to switch between the diagram and the source (the source stays copyable), and a render failure — broken syntax from the model — falls back to showing the source with a "render failed" hint. While the part is still streaming the block stays plain code, because its fence may not be closed yet; the diagram renders once the part completes, and reasoning parts render once their thinking finishes. The theme follows VS Code (dark/high-contrast use mermaid's dark theme) and re-renders on theme switches. The webview CSP forbids network loads, so mermaid is bundled into the webview script — 383KB → 5.96MB raw, ~1.65MB zipped inside the VSIX — and the SVG output is sanitised by mermaid's own `securityLevel: "strict"` because the panel's DOMPurify config strips the `<style>` the theme colors need. (Spec: `.scratch/mermaid-render/spec.md`.)
+
 ## 0.4.25
 
 - A newly created session starts clean again. `createSession` missed the `resetLoadedHistory` call every other session transition had, so the previous session's backfilled transcript was merged into the new session's first snapshot; deleting the current session leaked the same way through both deletion paths. The permissions and forms polls also ran without a session guard, so a late response from the session you just left could repaint the new host's state — both now carry the same capture-and-compare guard `refreshMessages` already used. (Spec: `.scratch/session-stability/spec.md`.)
