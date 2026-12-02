@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.28
+
+- Diagram zooming got quieter and got a wheel. The mermaid frame's percent-readout button (which also reset to 100%) is gone from both the chat frame and the fullscreen preview — the header keeps +/−, and getting back to 100% is simply stepping back. Ctrl/Cmd+wheel over a rendered diagram now zooms it one 25% grid notch per notch, in the chat frame and in the fullscreen preview alike; a plain wheel is never captured and stays the chat's scrolling, and the wheel listeners are native non-passive ones because React's synthetic onWheel cannot preventDefault. (Spec: `.scratch/mermaid-render/spec.md`.)
+
 ## 0.4.27
 
 - A rendered diagram zooms inside its chat frame and opens fullscreen. The mermaid frame's header gains +/−/percent buttons (50%–400% in 25% steps; the percent button shows the current zoom and resets to 100%), and a zoomed diagram drags to pan — the wheel is never captured and stays the chat's scrolling. A ⛶ button opens the diagram over the whole panel in the same overlay the image and attachment previews use, closed the same three ways (✕, Escape, click on the dimmed area), carrying the same zoom and pan inside; the overlay renders its own SVG from the render cache rather than cloning the frame's copy (duplicate mermaid ids break marker references), and a frame keeps its zoom across theme re-renders. Zooming sets the svg's own layout size (`viewBox × scale`) because a `transform: scale()` alone never grows the scroll region. (Spec: `.scratch/mermaid-render/spec.md`.)
