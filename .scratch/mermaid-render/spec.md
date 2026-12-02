@@ -1,6 +1,6 @@
 # Mermaid diagram rendering in the chat panel
 
-Status: implemented (543 tests green), awaiting manual webview verification
+Status: implemented; manual webview verification passed (2026-12-03, vsix 0.4.26)
 
 ## Problem
 
