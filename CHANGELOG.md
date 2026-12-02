@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.27
+
+- A rendered diagram zooms inside its chat frame and opens fullscreen. The mermaid frame's header gains +/−/percent buttons (50%–400% in 25% steps; the percent button shows the current zoom and resets to 100%), and a zoomed diagram drags to pan — the wheel is never captured and stays the chat's scrolling. A ⛶ button opens the diagram over the whole panel in the same overlay the image and attachment previews use, closed the same three ways (✕, Escape, click on the dimmed area), carrying the same zoom and pan inside; the overlay renders its own SVG from the render cache rather than cloning the frame's copy (duplicate mermaid ids break marker references), and a frame keeps its zoom across theme re-renders. Zooming sets the svg's own layout size (`viewBox × scale`) because a `transform: scale()` alone never grows the scroll region. (Spec: `.scratch/mermaid-render/spec.md`.)
+
 ## 0.4.26
 
 - Mermaid diagrams render in the chat. A ```mermaid fenced block used to appear as raw source text like any other code block; it now renders as a diagram by default, with a header button to switch between the diagram and the source (the source stays copyable), and a render failure — broken syntax from the model — falls back to showing the source with a "render failed" hint. While the part is still streaming the block stays plain code, because its fence may not be closed yet; the diagram renders once the part completes, and reasoning parts render once their thinking finishes. The theme follows VS Code (dark/high-contrast use mermaid's dark theme) and re-renders on theme switches. The webview CSP forbids network loads, so mermaid is bundled into the webview script — 383KB → 5.96MB raw, ~1.65MB zipped inside the VSIX — and the SVG output is sanitised by mermaid's own `securityLevel: "strict"` because the panel's DOMPurify config strips the `<style>` the theme colors need. (Spec: `.scratch/mermaid-render/spec.md`.)
