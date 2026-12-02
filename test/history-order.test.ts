@@ -121,7 +121,12 @@ describe("webview 历史行时间列显示创建时间", () => {
 
 describe("行位在活动翻动后保持（工票 02 验收 1+2）", () => {
   test("同一批行 updated 翻转后，分组内顺序不变", () => {
-    const now = Date.now();
+    // 分桶断言对跨午夜敏感：真实时钟在 00:00–01:00 之间时 now-1h 落进
+    // 昨天桶，ses_a 会被拆出 Today 组、断言假红。把场景时钟钉在今天
+    // 正午，回看一小时永不换天，意图（同桶内行位不随活动翻动）不变。
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const now = noon.getTime();
     // 输入序模拟服务器响应（updated 同值，顺序任意），并非 created 倒序。
     const base = [
       row({ id: "ses_a", created: now - hour, updated: now - hour }),

@@ -36,3 +36,8 @@ Type: task
 - GLOSSARY「History order」词条落在「Row status」后（历史行域概念相邻），只写域概念。
 - 验证：全量 527 用例（521 基线 + 6 新）全绿，`npm run typecheck` 过。
 - 2026-11-22（code-review 记录）：Standards 轴挂账——`historyPicker.ts` 的 `relativeTime` 与 `sessions.ts` 的 `relativeSessionTime` 为既有双实现（英文硬编码/本地化两版本），本次两处时间列同改 created 使耦合加深；收敛为一超出本工单范围（QuickPick 无渲染接缝），挂账不做。
+
+**2026-12-03 午夜脆弱修复（GLM）**：
+
+- `test/history-order.test.ts` 最后一条用例（行位保持）把 `now` 取真实时钟，`created: now-1h` 在本地 00:00–01:00 间运行时跨午夜落进昨天桶，ses_a 被拆出 Today 组 → 断言假红（2026-12-03 00:58 全量跑首曝；2026-11-22 实施时白天运行未触发）。实现无恙。
+- 修法：场景时钟钉在今天正午（`setHours(12,0,0,0)`），回看一小时永不换天，测试意图与断言不变。排序类用例不敏感未动。
