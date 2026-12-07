@@ -15,6 +15,10 @@ const extension = {
   platform: "node",
   target: "node20",
   external: ["vscode"],
+  // 输出保留 UTF-8 字面量：默认 ascii 会把星面字符转成 `\u{...}`，Node 的
+  // 错误装饰器（error_source 的 acorn）解析不了它——任何 ERR_* 断言错误
+  // 会被吞成 "Expecting Unicode escape sequence"，真错误不可见。
+  charset: "utf8",
   // jsonc-parser's UMD build shadows `require` inside its factory, so esbuild
   // cannot follow it; the ESM build is plain imports and bundles cleanly.
   mainFields: ["module", "main"],
@@ -33,6 +37,7 @@ const webview = {
   target: "es2022",
   sourcemap: false,
   minify: true,
+  charset: "utf8",
   logLevel: "info",
   define: { "process.env.NODE_ENV": '"production"' },
 };
@@ -47,6 +52,7 @@ const settings = {
   target: "es2022",
   sourcemap: false,
   minify: true,
+  charset: "utf8",
   logLevel: "info",
   define: { "process.env.NODE_ENV": '"production"' },
 };
@@ -60,6 +66,7 @@ const testBuild = {
   platform: "node",
   target: "node20",
   external: ["vscode", "jsdom", "mermaid"],
+  charset: "utf8",
   // git.ts 单测需要运行时 vscode API：alias 到测试替身模块（类型检查仍用 @types/vscode）。
   alias: { vscode: path.join(root, "test", "vscode-stub.ts") },
   // mermaid 只在 webview effect 里懒加载；静态标记测试不会执行它，

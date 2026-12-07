@@ -38,6 +38,7 @@ function render(messages: MessageInfo[]): string {
       loadingEarlier: false,
       onRewind: () => {},
       onOpenUrl: () => {},
+      onOpenPath: () => {},
       onOpenFile: () => {},
       onCopyCode: () => {},
     }),

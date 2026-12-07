@@ -141,6 +141,9 @@ const en = {
   "builtin.compact": "Summarize the session to shrink context",
   "builtin.fork": "Fork from an earlier message",
   "builtin.export": "Export the transcript as Markdown",
+  "builtin.planFile": "Ask the model to write the confirmed plan into a plan file",
+  planFilePrompt:
+    "Write the confirmed plan of this session into a plan file under ~/.opencode/plan/ (pick a short topic-based name). Tell me the file path when done.",
 
   // attachment preview
   urlPreviewNote: "The link travels as text and is fetched by the server.",
@@ -390,6 +393,9 @@ const zhCn: Record<MessageKey, string> = {
   "builtin.compact": "总结会话以减少上下文大小",
   "builtin.fork": "从之前的消息创建新会话",
   "builtin.export": "将完整会话记录导出为 Markdown",
+  "builtin.planFile": "让模型把已确定的规划写成规划文件",
+  planFilePrompt:
+    "把当前会话已确定的规划写成一个规划文件，保存到 ~/.opencode/plan/ 目录，文件名用简短主题命名。写完告诉我文件路径。",
 
   // attachment preview
   urlPreviewNote: "发送时以文本形式附加这个链接，由服务端取回内容。",

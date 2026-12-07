@@ -147,9 +147,11 @@ function ToolRow({ part }: { part: Extract<AssistantContent, { type: "tool" }> }
 function ThinkingRow({
   part,
   streaming,
+  onOpenPath,
 }: {
   part: Extract<AssistantContent, { type: "reasoning" }>;
   streaming: boolean;
+  onOpenPath: (path: string) => void;
 }) {
   const created = part.time?.created;
   const completed = part.time?.completed;
@@ -169,6 +171,7 @@ function ThinkingRow({
         <Markdown
           text={stripTrailingMarkers(part.text)}
           className="thinking-body"
+          onOpenPath={onOpenPath}
           // While the message streams, a reasoning part without `completed`
           // may still be growing; a finished message's part lacks `completed`
           // only because the turn was interrupted, and renders normally.
@@ -184,9 +187,10 @@ interface AssistantProps {
   streaming: boolean;
   onOpenUrl: (url: string) => void;
   onCopyCode: (text: string) => void;
+  onOpenPath: (path: string) => void;
 }
 
-function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode }: AssistantProps) {
+function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode, onOpenPath }: AssistantProps) {
   if (message.type !== "assistant") {
     return null;
   }
@@ -223,6 +227,7 @@ function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode }: Assista
               pendingMermaid={pending}
               onOpenUrl={onOpenUrl}
               onCopyCode={onCopyCode}
+              onOpenPath={onOpenPath}
             />
           );
         }
@@ -232,6 +237,7 @@ function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode }: Assista
               key={`${assistant.id}:reasoning:${ordinals[index]}`}
               part={part}
               streaming={streaming}
+              onOpenPath={onOpenPath}
             />
           );
         }
@@ -459,6 +465,7 @@ interface Props {
   onOpenUrl: (url: string) => void;
   onOpenFile: (path: string, start?: number, end?: number) => void;
   onCopyCode: (text: string) => void;
+  onOpenPath: (path: string) => void;
 }
 
 export function MessageList({
@@ -470,6 +477,7 @@ export function MessageList({
   onOpenUrl,
   onOpenFile,
   onCopyCode,
+  onOpenPath,
 }: Props) {
   const [preview, setPreview] = useState<AttachmentItem | undefined>(undefined);
   const visible = messages.filter((m) => m.type === "user" || m.type === "assistant");
@@ -515,6 +523,7 @@ export function MessageList({
                 }
                 onOpenUrl={onOpenUrl}
                 onCopyCode={onCopyCode}
+                onOpenPath={onOpenPath}
               />
             </Fragment>
           );

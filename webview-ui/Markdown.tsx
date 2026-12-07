@@ -19,6 +19,8 @@ interface Props {
   onOpenUrl?: (url: string) => void;
   /** Code blocks get a copy button; the host owns the clipboard. */
   onCopyCode?: (text: string) => void;
+  /** Ctrl/Cmd+click on an inline code span asks the host to open that path. */
+  onOpenPath?: (path: string) => void;
   /** The part is still streaming: mermaid blocks stay plain code until it completes. */
   pendingMermaid?: boolean;
 }
@@ -88,7 +90,18 @@ function decorate(html: string, labels: MermaidLabels, pendingMermaid: boolean):
       },
     )
     .replace(/<table>/g, '<div class="md-table"><table>')
-    .replace(/<\/table>/g, "</table></div>");
+    .replace(/<\/table>/g, "</table></div>")
+    // 无语言的 fenced 重包后仍是裸 `<code>`，给它 md-fenced 类：行内打标
+    // 只认裸 `<code>` 字面量，fenced 永不误标。
+    .replace(/<pre><code>/g, '<pre><code class="md-fenced">')
+    // 行内 code 打标：fenced 块经上面重包已带 class，`<code>` 字面量只命中
+    // 行内 span。
+    .replace(/<code>/g, '<code class="md-inline-code">')
+    // 路径形状的行内 code 追加手型指示（含路径分隔符或 ~ 开头）；点击仍由
+    // host stat 兜底，命令类代码保持文本光标。
+    .replace(/<code class="md-inline-code">([\s\S]*?)<\/code>/g, (match, body: string) =>
+      /[\\/]|^~/.test(body) ? '<code class="md-inline-code md-openable">' + body + "</code>" : match,
+    );
 }
 
 type MermaidView = "diagram" | "source";
@@ -295,7 +308,7 @@ export function MermaidFullscreen({ source, onClose }: { source: string; onClose
 }
 
 /** Markdown renderer, sanitized for the webview CSP. */
-export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermaid }: Props) {
+export function Markdown({ text, className, onOpenUrl, onCopyCode, onOpenPath, pendingMermaid }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState<string | null>(null);
 
@@ -412,6 +425,18 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, pendingMermai
         setMermaidView(frame, frame.dataset.view === "diagram" ? "source" : "diagram");
       }
       return;
+    }
+    if (onOpenPath && (event.ctrlKey || event.metaKey)) {
+      const codeEl = target.closest<HTMLElement>("code");
+      // 行内 code 才是路径候选：fenced/mermaid 源码都在 pre 里，排除。
+      if (codeEl && !codeEl.closest("pre")) {
+        const path = codeEl.textContent ?? "";
+        if (path.trim()) {
+          event.preventDefault();
+          onOpenPath(path);
+          return;
+        }
+      }
     }
     const copyButton = target.closest<HTMLElement>(".md-code-copy");
     if (copyButton && onCopyCode) {

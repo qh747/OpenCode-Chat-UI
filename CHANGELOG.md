@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.29
+
+- Ctrl/Cmd+click on a file path in the chat opens it in the editor. Inline code spans that look like paths (containing a path separator or starting with `~`) show a pointer cursor on hover, and Ctrl/Cmd+clicking one asks the host to open it — a trailing `:line` (or `:line:end`) suffix jumps to the line, `~` expands to the home directory, workspace-relative paths resolve against the folder, and a span whose file isn't on disk is silently ignored (the click is stat-gated; fenced code blocks are never clickable). `/plan-file` in the composer asks the model to write the session's confirmed plan into a plan file under `~/.opencode/plan/` so the announced path can be clicked open — the manual pairing for the click affordance. The OpenCode output channel's first line now states the running extension version, so a stale extension host (a VSIX installed without reloading the window) is visible at a glance. (Spec: `.scratch/inline-open/spec.md`.)
+
 ## 0.4.28
 
 - Diagram zooming got quieter and got a wheel. The mermaid frame's percent-readout button (which also reset to 100%) is gone from both the chat frame and the fullscreen preview — the header keeps +/−, and getting back to 100% is simply stepping back. Ctrl/Cmd+wheel over a rendered diagram now zooms it one 10% grid notch per notch, in the chat frame and in the fullscreen preview alike; a plain wheel is never captured and stays the chat's scrolling, and the wheel listeners are native non-passive ones because React's synthetic onWheel cannot preventDefault. (Spec: `.scratch/mermaid-render/spec.md`.)

@@ -17,6 +17,7 @@ function render(messages: MessageInfo[], busy = false): string {
       onOpenUrl: () => {},
       onOpenFile: () => {},
       onCopyCode: () => {},
+      onOpenPath: () => {},
     }),
   );
 }
@@ -238,5 +239,28 @@ describe("transcript rendering", () => {
     assert.match(html, /md-mermaid-zoom-in/);
     // 重置按钮随百分比读数一并移除（2026-12-03 交互改进）。
     assert.doesNotMatch(html, /md-mermaid-reset/);
+  });
+});
+
+describe("inline code open-path hook", () => {
+  test("inline code spans get the click hook; path-shaped ones get the pointer hint", () => {
+    const inline = render([
+      assistantMessage([{ type: "text", text: "已写入 `C:\\plan\\x.md`。" }]),
+    ]);
+    assert.match(inline, /md-inline-code/);
+    assert.match(inline, /md-openable/);
+    const plainCode = render([
+      assistantMessage([{ type: "text", text: "跑 `npm run test` 验证。" }]),
+    ]);
+    assert.match(plainCode, /md-inline-code/);
+    assert.doesNotMatch(plainCode, /md-openable/);
+  });
+
+  test("fenced code is never tagged as inline", () => {
+    const fenced = render([assistantMessage([{ type: "text", text: "```js\nconst a = 1;\n```" }])]);
+    assert.doesNotMatch(fenced, /<code class="md-inline-code"/);
+    const bare = render([assistantMessage([{ type: "text", text: "```\ncode\n```" }])]);
+    assert.doesNotMatch(bare, /<code class="md-inline-code"/);
+    assert.match(bare, /md-fenced/);
   });
 });

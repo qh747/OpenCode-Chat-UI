@@ -35,6 +35,7 @@ const BUILTIN_DESCRIPTIONS: Record<string, MessageKey> = {
   compact: "builtin.compact",
   fork: "builtin.fork",
   export: "builtin.export",
+  "plan-file": "builtin.planFile",
 };
 
 /** `/` 与 `@` 的触发优先级仲裁（spec 分支 5，三处调用点共用这一个公式）：

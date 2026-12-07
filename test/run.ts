@@ -60,6 +60,8 @@ import "./subagents.test";
 import "./subagent-nav.test";
 import "./subagent-view.test";
 import "./settings-command.test";
+import "./open-path.test";
+import "./inline-code-click.test";
 import "./settings-items.test";
 import "./settings-render.test";
 import "./tokens.test";

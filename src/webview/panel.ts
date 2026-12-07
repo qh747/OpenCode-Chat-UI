@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
+import * as nodePath from "node:path";
+import * as os from "node:os";
 import type { OpencodeHost } from "../host";
 import { toServerPath } from "../host";
 import type {
@@ -348,6 +350,11 @@ export class ChatController implements vscode.Disposable {
         break;
       case "openUrl":
         await this.safeCall(() => vscode.env.openExternal(vscode.Uri.parse(web.url)));
+        break;
+      case "openPath":
+        // 行内代码 Ctrl/Cmd 点击（spec .scratch/inline-open）：不带会话戳，
+        // 路径不归属会话。
+        await this.openPathFromChat(web.path);
         break;
       case "copyCode":
         await this.safeCall(() => vscode.env.clipboard.writeText(web.text));
@@ -1114,6 +1121,32 @@ export class ChatController implements vscode.Disposable {
   }
 
   /**
+   * 行内代码 Ctrl/Cmd 点击（spec .scratch/inline-open）：解析尾部 `:行号`
+   * （可带 `:end`，锚定结尾所以 Windows 盘符冒号不误伤）、`~` 展开，相对
+   * 路径锚在工作区；stat 门控——盘上没有就不开，静默（误报为存在的意外
+   * 报错按存在处理，同 fileOnDisk 既有语义）。
+   */
+  private async openPathFromChat(raw: string): Promise<void> {
+    let text = raw.trim();
+    let start: number | undefined;
+    let end: number | undefined;
+    const range = /:(\d+)(?::(\d+))?$/.exec(text);
+    if (range) {
+      start = Number(range[1]);
+      end = range[2] !== undefined ? Number(range[2]) : start;
+      text = text.slice(0, text.length - range[0].length);
+    }
+    if (text.startsWith("~/") || text.startsWith("~\\")) {
+      text = nodePath.join(os.homedir(), text.slice(2));
+    }
+    const absolute = this.resolveFileUri(text).fsPath;
+    if (!(await this.fileOnDisk(absolute))) {
+      return;
+    }
+    await this.openFile(absolute, start, end);
+  }
+
+  /**
    * Read what an attachment points at so the composer can preview it without
    * leaving the panel: images come back inline, files as a window of lines.
    */
@@ -1229,6 +1262,11 @@ export class ChatController implements vscode.Disposable {
             await this.safeCall(() => this.client()?.compact(this.sessionId ?? ""));
             await this.refreshMessages();
           }
+          return;
+        case "plan-file":
+          // 一键生成模型亲写的规划文件（spec .scratch/inline-open）：固定
+          // 提示词直接发送，文件落盘后由行内代码 Ctrl/Cmd 点击打开。
+          await this.send(t("planFilePrompt"), []);
           return;
       }
     }

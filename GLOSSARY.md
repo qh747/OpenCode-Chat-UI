@@ -112,7 +112,10 @@ The server's message listing is cursor-paginated: one page carries the newest me
 A webview surface (sidebar view or editor tab) attached to the shared controller. All sinks receive identical broadcasts.
 
 **Slash command**
-A `/`-prefixed command typed in the composer, matched against server/config commands (from `/api/command`), built-in client commands (`/new`, `/undo`, `/compact`, `/fork`, `/export`), and the skill list. Commands execute server- or client-side; matching a skill id inserts (or sends) a `@<skill-id>` mention instead of running a command.
+A `/`-prefixed command typed in the composer, matched against server/config commands (from `/api/command`), built-in client commands (`/new`, `/undo`, `/compact`, `/fork`, `/export`, `/plan-file`), and the skill list. Commands execute server- or client-side; matching a skill id inserts (or sends) a `@<skill-id>` mention instead of running a command.
+
+**Plan file**
+A file the plan agent writes itself when the user explicitly asks — the only writes that agent is allowed, and only into the opencode plan directory (`~/.opencode/plan/`). The model chooses the name, so the name describes the plan; the announced path is opened from the chat by Ctrl/Cmd+click.
 
 **Skill**
 A named capability from the opencode server's skill list, loaded by the agent's `skill` tool or by a mention in the user's message. A mention always spells the skill's id (`@<skill-id>`); the display name is for the picker UI only, since it can differ from the id. Skills are surfaced and selected from the slash-command picker.

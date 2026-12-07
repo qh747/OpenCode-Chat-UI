@@ -1,0 +1,92 @@
+// 行内代码 Ctrl/Cmd 点击（spec .scratch/inline-open/spec.md）的交互测试。
+// 静态渲染跑不到点击，沿用 jump-bottom-pill 的真实 DOM 反馈环
+// （jsdom + createRoot + act）：mount App → 对 code span 派发 ctrl+click
+// → 断言 send 出 openPath；普通点击不发。
+// 全局 DOM 设置必须是第一个 import（见 dom-setup.ts 说明）。
+import { dom } from "./dom-setup";
+import test, { describe } from "node:test";
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react-dom/test-utils";
+import { App } from "../webview-ui/app";
+import { initialState, type ChatState } from "../webview-ui/state";
+import type { Catalog, WebToHost } from "../src/webview/protocol";
+import { user, assistant } from "./fixtures";
+
+const CATALOG: Catalog = {
+  agents: [{ id: "build", name: "Build", mode: "primary", hidden: false }],
+  models: [{ providerID: "opencode", modelID: "deepseek", name: "DeepSeek" }],
+  commands: [],
+  skills: [],
+  recentModels: [],
+  defaultModel: { providerID: "opencode", id: "deepseek" },
+};
+
+function appState(extra: Partial<ChatState> = {}): ChatState {
+  return {
+    ...initialState,
+    hydrated: true,
+    connection: "connected",
+    catalogLoaded: true,
+    sessionID: "ses_a",
+    catalog: CATALOG,
+    messages: [user("u1"), assistant("a1", undefined, "规划已写入 `C:\\plan\\x.md`，含四阶段划分。")],
+    ...extra,
+  };
+}
+
+interface Mounted {
+  container: HTMLElement;
+  sent: WebToHost[];
+  unmount: () => void;
+}
+
+function mountApp(state: ChatState): Mounted {
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(container);
+  const root: Root = createRoot(container);
+  const sent: WebToHost[] = [];
+  const composerHandleRef = { current: undefined };
+  const renderState = (next: ChatState) => {
+    act(() => {
+      root.render(createElement(App, { state: next, send: (m) => sent.push(m), composerHandleRef }));
+    });
+  };
+  renderState(state);
+  return {
+    container,
+    sent,
+    unmount: () => {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+describe("inline code ctrl+click", () => {
+  test("ctrl+click on an inline code span sends openPath", () => {
+    const app = mountApp(appState());
+    const span = app.container.querySelector("code.md-inline-code");
+    assert.ok(span, "the inline code span must render with the hook class");
+    act(() => {
+      span.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+    const open = app.sent.find((m) => m.kind === "openPath") as
+      | { kind: string; path: string }
+      | undefined;
+    assert.ok(open, "an openPath message must be sent");
+    assert.equal(open.path, "C:\\plan\\x.md");
+    app.unmount();
+  });
+
+  test("a plain click does not send openPath", () => {
+    const app = mountApp(appState());
+    const span = app.container.querySelector("code.md-inline-code") as HTMLElement;
+    act(() => {
+      span.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(app.sent.some((m) => m.kind === "openPath"), false);
+    app.unmount();
+  });
+});

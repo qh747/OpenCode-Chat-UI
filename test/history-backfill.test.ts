@@ -107,6 +107,7 @@ describe("transcript history markers", () => {
         loadingEarlier,
         onRewind: () => {},
         onOpenUrl: () => {},
+        onOpenPath: () => {},
         onOpenFile: () => {},
         onCopyCode: () => {},
       }),

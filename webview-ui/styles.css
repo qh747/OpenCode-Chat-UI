@@ -598,6 +598,11 @@ body {
   border-radius: 4px;
   padding: 1px 5px;
 }
+/* 路径形状的行内 code 可 Ctrl/Cmd+点击打开：手型指示（点击侧由 host
+   stat 兜底，非文件静默；spec .scratch/inline-open）。 */
+.md code.md-openable {
+  cursor: pointer;
+}
 .md pre {
   margin: 0;
   padding: 9px 11px;

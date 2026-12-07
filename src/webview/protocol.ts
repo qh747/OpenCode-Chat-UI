@@ -205,6 +205,7 @@ export type WebToHost =
   | { kind: "stopSubagent"; childSessionID: string; sessionID?: string }
   | { kind: "abort"; sessionID?: string }
   | { kind: "openFile"; path: string; start?: number; end?: number }
+  | { kind: "openPath"; path: string }
   | { kind: "openUrl"; url: string }
   | { kind: "copyCode"; text: string }
   | { kind: "previewAttachment"; requestId: string; ref: string; start?: number; end?: number }

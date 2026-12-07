@@ -14,7 +14,7 @@ export interface CommandInfoLike {
 
 export type ClientCommandAction = {
   kind: "client";
-  action: "new" | "undo" | "export" | "fork" | "compact";
+  action: "new" | "undo" | "export" | "fork" | "compact" | "plan-file";
 };
 
 export type CommandAction = ClientCommandAction | { kind: "server" };
@@ -25,6 +25,7 @@ const CLIENT_COMMANDS: Record<string, ClientCommandAction> = {
   export: { kind: "client", action: "export" },
   fork: { kind: "client", action: "fork" },
   compact: { kind: "client", action: "compact" },
+  "plan-file": { kind: "client", action: "plan-file" },
 };
 
 /** Built-in client commands merged into the picker alongside server commands. */

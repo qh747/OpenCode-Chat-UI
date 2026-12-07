@@ -452,6 +452,7 @@ export function App({ state, send, composerHandleRef }: Props) {
             onOpenUrl={(url) => send({ kind: "openUrl", url })}
             onOpenFile={(path, start, end) => send({ kind: "openFile", path, start, end })}
             onCopyCode={(text) => send({ kind: "copyCode", text })}
+            onOpenPath={(path) => send({ kind: "openPath", path })}
           />
         )}
         <ConversationErrors errors={state.errors} />

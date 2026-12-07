@@ -29,6 +29,7 @@ describe("resolveCommandAction", () => {
     assert.deepEqual(resolveCommandAction("new"), { kind: "client", action: "new" });
     assert.deepEqual(resolveCommandAction("undo"), { kind: "client", action: "undo" });
     assert.deepEqual(resolveCommandAction("export"), { kind: "client", action: "export" });
+    assert.deepEqual(resolveCommandAction("plan-file"), { kind: "client", action: "plan-file" });
     assert.deepEqual(resolveCommandAction("fork"), { kind: "client", action: "fork" });
     assert.deepEqual(resolveCommandAction("compact"), { kind: "client", action: "compact" });
   });

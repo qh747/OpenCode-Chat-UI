@@ -11,6 +11,9 @@ export function activate(context: vscode.ExtensionContext): void {
   setLocale(resolveLocale(vscode.env.language));
   const output = vscode.window.createOutputChannel("OpenCode");
   context.subscriptions.push(output);
+  // 首行即版本：排障时一眼判定"运行的是哪个构建"（VSIX 重装后不 Reload
+  // Window 会继续跑旧实例——2026-12-07 排障的直接教训）。
+  output.appendLine(`OpenCode extension v${context.extension?.packageJSON?.version ?? "?"} active`);
 
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
