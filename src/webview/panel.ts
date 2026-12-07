@@ -353,8 +353,9 @@ export class ChatController implements vscode.Disposable {
         break;
       case "openPath":
         // 行内代码 Ctrl/Cmd 点击（spec .scratch/inline-open）：不带会话戳，
-        // 路径不归属会话。
-        await this.openPathFromChat(web.path);
+        // 路径不归属会话。safeCall 同邻居——openTextDocument 对不可读
+        // 文件的 reject 不能成为 unhandled rejection。
+        await this.safeCall(() => this.openPathFromChat(web.path));
         break;
       case "copyCode":
         await this.safeCall(() => vscode.env.clipboard.writeText(web.text));

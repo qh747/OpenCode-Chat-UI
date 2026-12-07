@@ -120,7 +120,7 @@ describe("openPath wire", () => {
 });
 
 describe("/plan-file command", () => {
-  test("sends the canned prompt", async () => {
+  test("sends the canned prompt verbatim", async () => {
     resetFs();
     const controller = openPathController();
     const sent: string[] = [];
@@ -133,7 +133,8 @@ describe("/plan-file command", () => {
     } finally {
       setLocale("en");
     }
-    assert.equal(sent.length, 1);
-    assert.match(sent[0] ?? "", /规划文件/);
+    assert.deepEqual(sent, [
+      "把当前会话已确定的规划写成一个规划文件，保存到 ~/.opencode/plan/ 目录，文件名用简短主题命名。写完告诉我文件路径。",
+    ]);
   });
 });
