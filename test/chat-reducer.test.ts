@@ -228,7 +228,11 @@ describe("chat reducer session isolation", () => {
 });
 
 describe("path validation state", () => {
-  test("pathValidation merges results into pathOk", () => {
+  test("pathValidation merges only ok=true; false stays unlit and revalidates", () => {
+    // 断言翻转（CODING_STANDARDS 分类）：曾把 false 也合入 pathOk，导致
+    // 流式期间早校验的半截路径永久黏住不亮（违背 spec"下一条消息点亮"）。
+    // 新语义：只有 ok=true 进状态，false 保持 undefined 交由下轮复验。
+    // 出处 .scratch/inline-open/spec.md Comments 2026-12-08 审查轮。
     const first = reducer(initialState, {
       kind: "pathValidation",
       results: [
@@ -237,7 +241,7 @@ describe("path validation state", () => {
       ],
     } as HostToWeb);
     assert.equal(first.pathOk?.["C:\\a.md"], true);
-    assert.equal(first.pathOk?.["C:\\dir"], false);
+    assert.equal(first.pathOk?.["C:\\dir"], undefined);
     const second = reducer(first, {
       kind: "pathValidation",
       results: [{ path: "C:\\b.md", ok: true }],

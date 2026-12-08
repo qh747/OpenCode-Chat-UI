@@ -248,11 +248,14 @@ export function reducer(state: ChatState, message: HostToWeb): ChatState {
     case "editors":
       return { ...state, editors: message.editors };
     case "pathValidation": {
-      // 行内代码悬浮手型的校验结果按 path 幂等合并（host stat：存在且
-      // 非目录才 true）。
+      // 行内代码悬浮手型的校验结果按 path 幂等合并。只有 ok=true 进状态：
+      // false 保持 undefined 交由下条消息复验（流式期间早校验的半截路径
+      // 不得永久黏住不亮——审查轮修复，spec .scratch/inline-open）。
       const pathOk = { ...state.pathOk };
       for (const result of message.results) {
-        pathOk[result.path] = result.ok;
+        if (result.ok) {
+          pathOk[result.path] = true;
+        }
       }
       return { ...state, pathOk };
     }

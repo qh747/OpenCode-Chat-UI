@@ -118,3 +118,28 @@ describe("inline code ctrl+click", () => {
     app.unmount();
   });
 });
+
+describe("not-ok path revalidation", () => {
+  test("a not-ok path revalidates when a new message arrives", () => {
+    const app = mountApp(appState());
+    // 首轮渲染发出校验请求；host 回传 false 的等价状态（false 不黏）。
+    app.renderState(appState({ pathOk: {} }));
+    const before = app.sent.filter((m) => m.kind === "validatePaths").length;
+    assert.ok(before >= 1, "the first render must request validation");
+    // 新消息到达（消息数增长）：false 路径解除去重，重新点亮流程。
+    app.renderState(
+      appState({
+        pathOk: {},
+        messages: [
+          user("u1"),
+          assistant("a1", undefined, "规划已写入 `C:\\plan\\x.md`，含四阶段划分。"),
+          user("u2"),
+          assistant("a2", undefined, "补充：`C:\\plan\\x.md` 已更新。"),
+        ],
+      }),
+    );
+    const after = app.sent.filter((m) => m.kind === "validatePaths").length;
+    assert.ok(after > before, "a new message must revalidate not-ok paths");
+    app.unmount();
+  });
+});

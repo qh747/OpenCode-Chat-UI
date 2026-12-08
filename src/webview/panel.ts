@@ -1132,28 +1132,53 @@ export class ChatController implements vscode.Disposable {
    * 路径锚在工作区；stat 门控——盘上没有就不开，静默（误报为存在的意外
    * 报错按存在处理，同 fileOnDisk 既有语义）。
    */
-  private async openPathFromChat(raw: string): Promise<void> {
+  /**
+   * 解析并 stat 一个行内代码路径（openPath 与 validatePaths 共用同一
+   * 解析/stat 形状，报错语义分叉保留在调用侧）：missing=true 仅指
+   * not-found 或无法解析；意外报错按存在处理（missing=false），调用方
+   * 自行决定降级。isDir 由 FileType.Directory 位测得出。
+   */
+  private async statChatPath(
+    raw: string,
+  ): Promise<
+    | { kind: "found"; absolute: string; start?: number; end?: number; isDir: boolean }
+    | { kind: "missing" }
+    | { kind: "error"; absolute: string; start?: number; end?: number }
+  > {
     const resolved = resolveChatPath(raw);
     if (!resolved) {
-      return;
+      return { kind: "missing" };
     }
     const absolute = this.resolveFileUri(resolved.absolute).fsPath;
-    let stat: vscode.FileStat | undefined;
     try {
-      stat = await vscode.workspace.fs.stat(vscode.Uri.file(absolute));
+      const stat = await vscode.workspace.fs.stat(vscode.Uri.file(absolute));
+      return {
+        kind: "found",
+        absolute,
+        start: resolved.start,
+        end: resolved.end,
+        isDir: !!(stat.type & vscode.FileType.Directory),
+      };
     } catch (error) {
-      // 与 fileOnDisk 同语义：not-found 静默；意外报错按存在处理，继续
-      // 尝试打开（openTextDocument 自会报真错）。
-      if (statNotFound(error)) {
-        return;
-      }
+      return {
+        kind: statNotFound(error) ? "missing" : "error",
+        absolute,
+        start: resolved.start,
+        end: resolved.end,
+      };
     }
-    if (stat && stat.type & vscode.FileType.Directory) {
-      // 目录不可作为文档打开：静默（用户定案，spec .scratch/inline-open）。
+  }
+
+  private async openPathFromChat(raw: string): Promise<void> {
+    const verdict = await this.statChatPath(raw);
+    // not-found 与目录均静默（目录不可作为文档打开，用户定案）；意外报错
+    // 按存在处理，继续尝试打开（openTextDocument 自会报真错）。
+    if (!verdict || verdict.kind === "missing" || (verdict.kind === "found" && verdict.isDir)) {
       return;
     }
-    await this.openFile(absolute, resolved.start, resolved.end);
+    await this.openFile(verdict.absolute, verdict.start, verdict.end);
   }
+
 
   /**
    * validatePaths 批量校验（行内代码悬浮手型的 host 侧）：存在且非目录
@@ -1163,18 +1188,8 @@ export class ChatController implements vscode.Disposable {
   private async validatePaths(paths: string[]): Promise<void> {
     const results: { path: string; ok: boolean }[] = [];
     for (const raw of paths) {
-      const resolved = resolveChatPath(raw);
-      let ok = false;
-      if (resolved) {
-        try {
-          const stat = await vscode.workspace.fs.stat(
-            vscode.Uri.file(this.resolveFileUri(resolved.absolute).fsPath),
-          );
-          ok = !(stat.type & vscode.FileType.Directory);
-        } catch {
-          ok = false;
-        }
-      }
+      const verdict = await this.statChatPath(raw);
+      const ok = verdict?.kind === "found" && !verdict.isDir;
       results.push({ path: raw, ok });
     }
     this.post({ kind: "pathValidation", results });

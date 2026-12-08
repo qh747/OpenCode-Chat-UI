@@ -27,8 +27,21 @@ export function App({ state, send, composerHandleRef }: Props) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
   const consumedPicks = useRef(new Set<string>());
-  /** 已送出悬浮校验的行内代码路径：去重防重复请求（结果按 path 幂等合并）。 */
-  const validatedPaths = useRef(new Set<string>());
+  /** 已送出悬浮校验的行内代码路径：去重防重复请求（结果按 path 幂等合并）。
+   *  false=已请求未确认/校验为否；true=校验通过永久去重。 */
+  const validatedPaths = useRef(new Map<string, boolean>());
+  const lastSeenMessages = useRef(0);
+  // 新消息到达（消息数增长）：校验结果非 ok 的路径解除去重，允许复验
+  // （流式期间早校验的半截路径不得永久黏住不亮——spec 审查轮）。放在
+  // 渲染体里同步清：React 子组件 effect 先于父执行，effect 里清会晚一拍。
+  if (state.messages.length !== lastSeenMessages.current) {
+    lastSeenMessages.current = state.messages.length;
+    for (const [path, ok] of validatedPaths.current) {
+      if (ok !== true) {
+        validatedPaths.current.delete(path);
+      }
+    }
+  }
   const consumedImages = useRef(new Set<string>());
   /** 未消费 staged 图的首次出现时间，用于 30s 超时放弃。 */
   const imageSeenAt = useRef(new Map<string, number>());
@@ -458,7 +471,7 @@ export function App({ state, send, composerHandleRef }: Props) {
             pathOk={state.pathOk}
             onValidatePaths={(paths) => {
               const fresh = paths.filter((p) => !validatedPaths.current.has(p));
-              fresh.forEach((p) => validatedPaths.current.add(p));
+              fresh.forEach((p) => validatedPaths.current.set(p, false));
               if (fresh.length > 0) {
                 send({ kind: "validatePaths", paths: fresh });
               }

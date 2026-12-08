@@ -1,8 +1,9 @@
 // 极简 vscode 模块替身：仅供测试构建（esbuild alias）为 src/git.ts 提供运行时 API 面。
 // 类型检查仍使用真实的 @types/vscode，alias 只在 esbuild --tests 打包时生效。
 
-/** 与 vscode.FileType 枚举值一致（openPathFromChat 的目录门控使用）。 */
-export const FileType = { File: 0, Directory: 2, SymbolicLink: 64 };
+/** 与 vscode.FileType 枚举真值一致（File=1/Directory=2/Symlink=64，
+ *  symlink 组合位 65/66；openPathFromChat 的目录门控使用位测）。 */
+export const FileType = { File: 1, Directory: 2, SymbolicLink: 64 };
 
 /** 与 vscode.Disposable 行为一致的最小实现。 */
 export class Disposable {
@@ -91,7 +92,7 @@ export const fs = {
     if (!memoryFiles.has(uri.fsPath)) {
       throw new Error(`ENOENT: ${uri.fsPath}`);
     }
-    return { type: 0 };
+    return { type: FileType.File };
   },
   async readFile(uri: { fsPath: string }): Promise<Buffer> {
     const content = memoryFiles.get(uri.fsPath);

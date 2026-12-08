@@ -8,7 +8,7 @@
 
 ## 决策
 
-1. **Ctrl/Cmd+点击行内代码 → 编辑器打开该路径**：`Markdown.tsx` `decorate()` 给行内 code 打 `md-inline-code` 类（fenced 永不打标——无语言 fenced 重包时强制 `md-fenced` 类）；委托点击 `ctrlKey||metaKey` 命中行内 code（`closest("pre")` 排除）→ 新 wire `openPath` → host `openPathFromChat`：解析尾部 `:行号`（可带 `:end`，尾锚正则使 Windows 盘符冒号不误伤）、`~` 展开、相对路径 `resolveFileUri` 锚定工作区，`fileOnDisk` stat 门控（not-found 静默，其余报错按存在处理——沿用 revert 既有语义），命中则 `openFile(absolute, start, end)`。
+1. **Ctrl/Cmd+点击行内代码 → 编辑器打开该路径**：`Markdown.tsx` `decorate()` 给行内 code 打 `md-inline-code` 类（fenced 永不打标——无语言 fenced 重包时强制 `md-fenced` 类）；委托点击 `ctrlKey||metaKey` 命中行内 code（`closest("pre")` 排除）→ 新 wire `openPath` → host `openPathFromChat`：解析尾部 `:行号`（可带 `:end`，尾锚正则使 Windows 盘符冒号不误伤）、`~` 展开、相对路径 `resolveFileUri` 锚定工作区，内联 stat 门控（not-found 静默，**目录静默**——目录不可作为文档打开，意外报错按存在处理——沿用 revert 既有语义），命中则 `openFile(absolute, start, end)`。
 2. **悬浮手型 host 异步校验（修订 2026-12-08）**：形状启发式（含分隔符/~ 才给手型）被真机复测两次击穿——目录（尾分隔符可判但无尾分隔符的目录不可判）有手型且点击报"无法读取实际上是目录的文件"；裸文件名可 Ctrl+点击打开却无手型；含路径的命令文本（如 `… out/tests.cjs`）有手型却打不开。改定：decorate 只打 `md-inline-code`（不再打 md-openable）；渲染后 Markdown 的 effect 收集本段候选路径批量发 `validatePaths` wire，host 逐个 `resolveChatPath` + stat——**存在且非目录才 ok**（目录/不存在/not-found/意外报错均否，校验宁可漏亮）——`pathValidation` 按 path 原样回传，reducer 幂等合并进 `pathOk`；Markdown 的 effect 对命中的 span 补 `md-openable` 类（`cursor: pointer`），app 级 ref 去重防重复请求。三类案例全对：目录无手型且点击静默、裸文件名有手型可开、命令文本无手型点击静默。
 3. **/plan-file 一键生成**：客户端斜杠命令（/ 菜单双语描述），选中即发送固定提示词（zh："把当前会话已确定的规划写成一个规划文件，保存到 ~/.opencode/plan/ 目录，文件名用简短主题命名。写完告诉我文件路径。" + en 同义）——模型写文件后由用户 Ctrl+点击打开。与 Ctrl+点击配对成完整手动链路。
 4. **激活日志**：extension activate 时输出通道打扩展版本号——此前"装了新构建却在跑旧实例"的排障教训。
@@ -42,3 +42,9 @@
 - 真机复测三类误判实录（用户报告）：①目录 `~/.opencode/plan/` 悬浮有手型、点击报"无法读取实际上是目录的文件"；②裸文件名（如 `package.json`）悬浮无手型、Ctrl+点击却能打开；③含路径的命令文本悬浮有手型、点击静默。形状启发式无法兼得，定案 host 异步校验。
 - 实现要点：`resolveChatPath` 共享解析（openPath/validatePaths 同源）；validatePaths 不带会话戳、结果按 path 幂等合并（无 requestId——按 path 合并天然幂等，协议更简）；app 级 `validatedPaths` ref 去重；点亮走 DOM 后处理（同 mermaid 填充模式，effect 依赖 html+pathOk）。
 - 明确保留取舍：会话级路径缓存不复验——模型后写的文件在下一条消息渲染时点亮；校验宁可漏亮（意外 stat 报错按不存在）。
+
+### 2026-12-08（异步校验审查轮）
+
+- 双轴审查修复：①**false 不黏**——reducer 只把 ok=true 合入 pathOk，false 保持 undefined 交由下条消息复验（流式期间早校验的半截路径原会永久黏住不亮）；②复验时序——去重清除放渲染体（React 子组件 effect 先于父执行，effect 里清会晚一拍），新消息（消息数增长）同步解除非 ok 路径的去重；③`statChatPath` 判别联合收口 openPath/validatePaths 的 stat 形状（found/missing/error 三态，报错语义分叉保留在调用侧：点击侧意外报错按存在处理，校验侧一律否）；④测试桩 FileType 对齐真值（File=1/Directory=2，原 File:0 注释失实）；⑤`":5"` 空路径静默直测。
+- 明确不做（边界追加）：**用户消息**的行内 code 不参与校验/点亮——UserMessage 渲染不经过 Markdown，无点击 hook（如需另行立项）。
+- 良性偏差追记：esbuild charset utf8 为本特性的基建修补（见实施点）。

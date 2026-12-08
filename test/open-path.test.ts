@@ -58,6 +58,7 @@ function openPathController(overrides: Record<string, unknown> = {}): OpenPathCo
     handleMessage: proto.handleMessage,
     executeRunCommand: proto.executeRunCommand,
     openPathFromChat: proto.openPathFromChat,
+    statChatPath: proto.statChatPath,
     validatePaths: proto.validatePaths,
     resolveFileUri: proto.resolveFileUri,
     fileOnDisk: proto.fileOnDisk,
@@ -125,6 +126,14 @@ describe("openPath wire", () => {
     memoryDirectories.add(dir);
     const controller = openPathController();
     await handleMessage.call(controller, { kind: "openPath", path: dir });
+    assert.deepEqual(controller.opened, []);
+  });
+
+  test("a lone :line suffix with an empty path stays silent", async () => {
+    resetFs();
+    const controller = openPathController();
+    // 剥掉 `:5` 后路径为空：resolveChatPath 返回 undefined，静默。
+    await handleMessage.call(controller, { kind: "openPath", path: ":5" });
     assert.deepEqual(controller.opened, []);
   });
 });
