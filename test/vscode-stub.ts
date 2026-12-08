@@ -1,6 +1,9 @@
 // 极简 vscode 模块替身：仅供测试构建（esbuild alias）为 src/git.ts 提供运行时 API 面。
 // 类型检查仍使用真实的 @types/vscode，alias 只在 esbuild --tests 打包时生效。
 
+/** 与 vscode.FileType 枚举值一致（openPathFromChat 的目录门控使用）。 */
+export const FileType = { File: 0, Directory: 2, SymbolicLink: 64 };
+
 /** 与 vscode.Disposable 行为一致的最小实现。 */
 export class Disposable {
   constructor(private readonly call: () => void) {}
@@ -47,6 +50,9 @@ export const extensions = {
 /** 键为绝对路径（fsPath）的内存文件内容。 */
 export const memoryFiles = new Map<string, string>();
 
+/** 键为绝对路径（fsPath）的内存目录（stat 返回 FileType.Directory=2）。 */
+export const memoryDirectories = new Set<string>();
+
 /** 记录进回收站的 delete 目标路径。 */
 export const trashedPaths: string[] = [];
 
@@ -64,6 +70,7 @@ export function throwOnStat(error: Error | undefined): void {
 /** 每个测试自行清空内存文件系统与记录。 */
 export function resetFs(): void {
   memoryFiles.clear();
+  memoryDirectories.clear();
   trashedPaths.length = 0;
   createdDirectories.length = 0;
   statError = undefined;
@@ -72,10 +79,14 @@ export function resetFs(): void {
 /** 与 vscode.workspace.fs 行为一致的最小实现（内存版）。 */
 export const fs = {
   /** 文件在内存文件系统里即存在；否则与真实实现一致地抛错（ENOENT）。
-   * statError 注入后一律抛它，用于验证非 not-found 报错的处理路径。 */
+   * statError 注入后一律抛它，用于验证非 not-found 报错的处理路径。
+   * memoryDirectories 命中的路径 stat 返回 Directory 类型（值 2）。 */
   async stat(uri: { fsPath: string }): Promise<{ type: number }> {
     if (statError) {
       throw statError;
+    }
+    if (memoryDirectories.has(uri.fsPath)) {
+      return { type: 2 };
     }
     if (!memoryFiles.has(uri.fsPath)) {
       throw new Error(`ENOENT: ${uri.fsPath}`);

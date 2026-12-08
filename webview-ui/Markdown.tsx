@@ -21,6 +21,10 @@ interface Props {
   onCopyCode?: (text: string) => void;
   /** Ctrl/Cmd+click on an inline code span asks the host to open that path. */
   onOpenPath?: (path: string) => void;
+  /** Host-validated paths (exists and is a file): their spans get the pointer. */
+  pathOk?: Record<string, boolean>;
+  /** Candidate paths from this render, batched to the host for stat validation. */
+  onValidatePaths?: (paths: string[]) => void;
   /** The part is still streaming: mermaid blocks stay plain code until it completes. */
   pendingMermaid?: boolean;
 }
@@ -95,13 +99,8 @@ function decorate(html: string, labels: MermaidLabels, pendingMermaid: boolean):
     // 只认裸 `<code>` 字面量，fenced 永不误标。
     .replace(/<pre><code>/g, '<pre><code class="md-fenced">')
     // 行内 code 打标：fenced 块经上面重包已带 class，`<code>` 字面量只命中
-    // 行内 span。
-    .replace(/<code>/g, '<code class="md-inline-code">')
-    // 路径形状的行内 code 追加手型指示（含路径分隔符或 ~ 开头）；点击仍由
-    // host stat 兜底，命令类代码保持文本光标。
-    .replace(/<code class="md-inline-code">([\s\S]*?)<\/code>/g, (match, body: string) =>
-      /[\\/]|^~/.test(body) ? '<code class="md-inline-code md-openable">' + body + "</code>" : match,
-    );
+    // 行内 span。手型类不在此打——由 host 异步校验（pathOk）点亮。
+    .replace(/<code>/g, '<code class="md-inline-code">');
 }
 
 type MermaidView = "diagram" | "source";
@@ -308,7 +307,16 @@ export function MermaidFullscreen({ source, onClose }: { source: string; onClose
 }
 
 /** Markdown renderer, sanitized for the webview CSP. */
-export function Markdown({ text, className, onOpenUrl, onCopyCode, onOpenPath, pendingMermaid }: Props) {
+export function Markdown({
+  text,
+  className,
+  onOpenUrl,
+  onCopyCode,
+  onOpenPath,
+  pathOk,
+  onValidatePaths,
+  pendingMermaid,
+}: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState<string | null>(null);
 
@@ -329,6 +337,33 @@ export function Markdown({ text, className, onOpenUrl, onCopyCode, onOpenPath, p
       pendingMermaid === true,
     );
   }, [text, pendingMermaid]);
+
+  // 行内代码悬浮手型（spec .scratch/inline-open）：渲染后收集本段候选路径，
+  // host 异步校验（stat：存在且非目录才 ok）；pathOk 命中的 span 补手型
+  // 类，未命中且未校验过的批量送出。dangerouslySetInnerHTML 的 DOM 会随
+  // 重渲染重建，effect 依赖 html+pathOk 持续补类（同 mermaid 填充模式）。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) {
+      return;
+    }
+    const spans = Array.from(root.querySelectorAll<HTMLElement>("code.md-inline-code"));
+    const pending: string[] = [];
+    for (const span of spans) {
+      const path = span.textContent ?? "";
+      if (!path.trim()) {
+        continue;
+      }
+      if (pathOk?.[path] === true) {
+        span.classList.add("md-openable");
+      } else if (pathOk?.[path] === undefined && onValidatePaths) {
+        pending.push(path);
+      }
+    }
+    if (pending.length > 0) {
+      onValidatePaths?.(pending);
+    }
+  }, [html, pathOk, onValidatePaths]);
 
   // The diagram frames come out of `dangerouslySetInnerHTML`; fill them once
   // the html settles. While the part streams, decorate emits plain code

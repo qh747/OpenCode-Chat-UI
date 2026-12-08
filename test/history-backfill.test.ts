@@ -110,6 +110,8 @@ describe("transcript history markers", () => {
         onOpenPath: () => {},
         onOpenFile: () => {},
         onCopyCode: () => {},
+        pathOk: {},
+        onValidatePaths: () => {},
       }),
     );
   }

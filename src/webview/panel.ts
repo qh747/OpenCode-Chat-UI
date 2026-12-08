@@ -357,6 +357,11 @@ export class ChatController implements vscode.Disposable {
         // 文件的 reject 不能成为 unhandled rejection。
         await this.safeCall(() => this.openPathFromChat(web.path));
         break;
+      case "validatePaths":
+        // 行内代码悬浮手型的批量校验（spec .scratch/inline-open）：不带
+        // 会话戳；结果按 path 原样回传，webview 按 path 幂等合并。
+        await this.safeCall(() => this.validatePaths(web.paths));
+        break;
       case "copyCode":
         await this.safeCall(() => vscode.env.clipboard.writeText(web.text));
         break;
@@ -1128,23 +1133,51 @@ export class ChatController implements vscode.Disposable {
    * 报错按存在处理，同 fileOnDisk 既有语义）。
    */
   private async openPathFromChat(raw: string): Promise<void> {
-    let text = raw.trim();
-    let start: number | undefined;
-    let end: number | undefined;
-    const range = /:(\d+)(?::(\d+))?$/.exec(text);
-    if (range) {
-      start = Number(range[1]);
-      end = range[2] !== undefined ? Number(range[2]) : start;
-      text = text.slice(0, text.length - range[0].length);
-    }
-    if (text.startsWith("~/") || text.startsWith("~\\")) {
-      text = nodePath.join(os.homedir(), text.slice(2));
-    }
-    const absolute = this.resolveFileUri(text).fsPath;
-    if (!(await this.fileOnDisk(absolute))) {
+    const resolved = resolveChatPath(raw);
+    if (!resolved) {
       return;
     }
-    await this.openFile(absolute, start, end);
+    const absolute = this.resolveFileUri(resolved.absolute).fsPath;
+    let stat: vscode.FileStat | undefined;
+    try {
+      stat = await vscode.workspace.fs.stat(vscode.Uri.file(absolute));
+    } catch (error) {
+      // 与 fileOnDisk 同语义：not-found 静默；意外报错按存在处理，继续
+      // 尝试打开（openTextDocument 自会报真错）。
+      if (statNotFound(error)) {
+        return;
+      }
+    }
+    if (stat && stat.type & vscode.FileType.Directory) {
+      // 目录不可作为文档打开：静默（用户定案，spec .scratch/inline-open）。
+      return;
+    }
+    await this.openFile(absolute, resolved.start, resolved.end);
+  }
+
+  /**
+   * validatePaths 批量校验（行内代码悬浮手型的 host 侧）：存在且非目录
+   * 才 ok——目录/不存在/意外报错均否（校验宁可漏亮）；结果按请求的
+   * path 原样回传，webview 按 path 幂等合并。
+   */
+  private async validatePaths(paths: string[]): Promise<void> {
+    const results: { path: string; ok: boolean }[] = [];
+    for (const raw of paths) {
+      const resolved = resolveChatPath(raw);
+      let ok = false;
+      if (resolved) {
+        try {
+          const stat = await vscode.workspace.fs.stat(
+            vscode.Uri.file(this.resolveFileUri(resolved.absolute).fsPath),
+          );
+          ok = !(stat.type & vscode.FileType.Directory);
+        } catch {
+          ok = false;
+        }
+      }
+      results.push({ path: raw, ok });
+    }
+    this.post({ kind: "pathValidation", results });
   }
 
   /**
@@ -2830,4 +2863,28 @@ function subsequenceScore(name: string, query: string): number {
     nameIndex = found + 1;
   }
   return score;
+}
+
+/**
+ * 行内代码路径解析（spec .scratch/inline-open）：剥尾部 `:行号/:end`
+ * （尾锚正则使 Windows 盘符冒号不误伤）、`~` 展开为家目录；openPath 与
+ * validatePaths 共用同一解析。纯字符串处理，空串返回 undefined。
+ */
+function resolveChatPath(raw: string): { absolute: string; start?: number; end?: number } | undefined {
+  let text = raw.trim();
+  let start: number | undefined;
+  let end: number | undefined;
+  const range = /:(\d+)(?::(\d+))?$/.exec(text);
+  if (range) {
+    start = Number(range[1]);
+    end = range[2] !== undefined ? Number(range[2]) : start;
+    text = text.slice(0, text.length - range[0].length);
+  }
+  if (!text) {
+    return undefined;
+  }
+  if (text.startsWith("~/") || text.startsWith("~\\")) {
+    text = nodePath.join(os.homedir(), text.slice(2));
+  }
+  return { absolute: text, start, end };
 }

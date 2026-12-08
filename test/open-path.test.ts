@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as nodePath from "node:path";
 import { ChatController } from "../src/webview/panel";
 import { setLocale } from "../src/util/i18n";
-import { memoryFiles, resetFs } from "./vscode-stub";
+import { memoryDirectories, memoryFiles, resetFs, throwOnStat } from "./vscode-stub";
 import type { ListPage, MessageInfo } from "../src/opencode/types";
 
 /**
@@ -58,6 +58,7 @@ function openPathController(overrides: Record<string, unknown> = {}): OpenPathCo
     handleMessage: proto.handleMessage,
     executeRunCommand: proto.executeRunCommand,
     openPathFromChat: proto.openPathFromChat,
+    validatePaths: proto.validatePaths,
     resolveFileUri: proto.resolveFileUri,
     fileOnDisk: proto.fileOnDisk,
     // 真值直抛：链上的错误不许被吞。
@@ -116,6 +117,54 @@ describe("openPath wire", () => {
     const controller = openPathController();
     await handleMessage.call(controller, { kind: "openPath", path: "~/.opencode/plan/x.md" });
     assert.deepEqual(controller.opened, [home]);
+  });
+
+  test("stays silent for directories", async () => {
+    resetFs();
+    const dir = nodePath.join(os.homedir(), ".opencode", "plan");
+    memoryDirectories.add(dir);
+    const controller = openPathController();
+    await handleMessage.call(controller, { kind: "openPath", path: dir });
+    assert.deepEqual(controller.opened, []);
+  });
+});
+
+describe("validatePaths wire", () => {
+  test("files validate ok; directories and missing paths do not", async () => {
+    resetFs();
+    const planDir = nodePath.join(os.homedir(), ".opencode", "plan");
+    const file = nodePath.join(planDir, "plan.md");
+    memoryFiles.set(file, "body");
+    memoryDirectories.add(planDir);
+    const controller = openPathController();
+    const posted: Array<{ kind: string; results?: Array<{ path: string; ok: boolean }> }> = [];
+    controller.post = (message: { kind: string; results?: Array<{ path: string; ok: boolean }> }) => {
+      posted.push(message);
+    };
+    const missing = nodePath.join(planDir, "nope.md");
+    await handleMessage.call(controller, { kind: "validatePaths", paths: [file, planDir, missing] });
+    const response = posted.find((m) => m.kind === "pathValidation");
+    assert.ok(response, "a pathValidation response must be posted");
+    const byPath = new Map(response.results!.map((r) => [r.path, r.ok]));
+    assert.equal(byPath.get(file), true);
+    assert.equal(byPath.get(planDir), false);
+    assert.equal(byPath.get(missing), false);
+  });
+
+  test("unexpected stat errors validate as not-ok (宁可漏亮)", async () => {
+    resetFs();
+    const file = nodePath.join(os.homedir(), ".opencode", "plan", "plan.md");
+    memoryFiles.set(file, "body");
+    throwOnStat(new Error("EACCES-ish"));
+    const controller = openPathController();
+    const posted: Array<{ kind: string; results?: Array<{ path: string; ok: boolean }> }> = [];
+    controller.post = (message: { kind: string; results?: Array<{ path: string; ok: boolean }> }) => {
+      posted.push(message);
+    };
+    await handleMessage.call(controller, { kind: "validatePaths", paths: [file] });
+    const response = posted.find((m) => m.kind === "pathValidation");
+    assert.ok(response);
+    assert.equal(response.results?.[0]?.ok, false);
   });
 });
 

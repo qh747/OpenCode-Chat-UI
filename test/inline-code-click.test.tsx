@@ -39,6 +39,7 @@ function appState(extra: Partial<ChatState> = {}): ChatState {
 interface Mounted {
   container: HTMLElement;
   sent: WebToHost[];
+  renderState: (state: ChatState) => void;
   unmount: () => void;
 }
 
@@ -57,6 +58,7 @@ function mountApp(state: ChatState): Mounted {
   return {
     container,
     sent,
+    renderState,
     unmount: () => {
       act(() => root.unmount());
       container.remove();
@@ -87,6 +89,32 @@ describe("inline code ctrl+click", () => {
       span.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     });
     assert.equal(app.sent.some((m) => m.kind === "openPath"), false);
+    app.unmount();
+  });
+
+  test("mounting requests validation for the candidate paths", () => {
+    const app = mountApp(appState());
+    const request = app.sent.find((m) => m.kind === "validatePaths") as
+      | { kind: string; paths: string[] }
+      | undefined;
+    assert.ok(request, "a validatePaths request must be sent on render");
+    assert.deepEqual(request.paths, ["C:\\plan\\x.md"]);
+    app.unmount();
+  });
+
+  test("validated paths light up the span with the pointer class", () => {
+    const app = mountApp(appState());
+    // host 回传后的等价状态：reducer 已把 pathOk 合入（wire 收到即重渲染）。
+    app.renderState(appState({ pathOk: { "C:\\plan\\x.md": true } }));
+    const span = app.container.querySelector("code.md-inline-code") as HTMLElement;
+    assert.match(span.className, /md-openable/);
+    app.unmount();
+  });
+
+  test("unvalidated paths stay pointer-less", () => {
+    const app = mountApp(appState());
+    const span = app.container.querySelector("code.md-inline-code") as HTMLElement;
+    assert.doesNotMatch(span.className, /md-openable/);
     app.unmount();
   });
 });

@@ -182,6 +182,7 @@ export type HostToWeb =
   | { kind: "diffs"; sessionID: string; diffs: FileDiffInfo[] }
   | { kind: "catalog"; catalog: Catalog }
   | { kind: "editors"; editors: EditorFile[] }
+  | { kind: "pathValidation"; results: { path: string; ok: boolean }[] }
   | { kind: "attachmentPreview"; preview: AttachmentPreview }
   | { kind: "error"; message: string }
   /** 点 + 后、新会话落地前的轻量反馈（spec Q10a）：成对发送，
@@ -206,6 +207,7 @@ export type WebToHost =
   | { kind: "abort"; sessionID?: string }
   | { kind: "openFile"; path: string; start?: number; end?: number }
   | { kind: "openPath"; path: string }
+  | { kind: "validatePaths"; paths: string[] }
   | { kind: "openUrl"; url: string }
   | { kind: "copyCode"; text: string }
   | { kind: "previewAttachment"; requestId: string; ref: string; start?: number; end?: number }

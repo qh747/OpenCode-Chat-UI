@@ -18,6 +18,8 @@ function render(messages: MessageInfo[], busy = false): string {
       onOpenFile: () => {},
       onCopyCode: () => {},
       onOpenPath: () => {},
+      pathOk: {},
+      onValidatePaths: () => {},
     }),
   );
 }
@@ -243,17 +245,19 @@ describe("transcript rendering", () => {
 });
 
 describe("inline code open-path hook", () => {
-  test("inline code spans get the click hook; path-shaped ones get the pointer hint", () => {
+  test("inline code spans get the click hook; the pointer class comes from async validation", () => {
+    // 断言翻转（CODING_STANDARDS 红测试分类）：md-openable 曾由形状启发式
+    // 在 decorate 里打标，2026-12-08 定案改为 host 异步校验后点亮——静态
+    // 渲染不再含手型类（出处 .scratch/inline-open/spec.md Comments）。
     const inline = render([
       assistantMessage([{ type: "text", text: "已写入 `C:\\plan\\x.md`。" }]),
     ]);
     assert.match(inline, /md-inline-code/);
-    assert.match(inline, /md-openable/);
+    assert.doesNotMatch(inline, /md-openable/);
     const plainCode = render([
       assistantMessage([{ type: "text", text: "跑 `npm run test` 验证。" }]),
     ]);
     assert.match(plainCode, /md-inline-code/);
-    assert.doesNotMatch(plainCode, /md-openable/);
   });
 
   test("fenced code is never tagged as inline", () => {

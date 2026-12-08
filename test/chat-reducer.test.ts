@@ -226,3 +226,23 @@ describe("chat reducer session isolation", () => {
     assert.ok(state.stagedImages["i1"]);
   });
 });
+
+describe("path validation state", () => {
+  test("pathValidation merges results into pathOk", () => {
+    const first = reducer(initialState, {
+      kind: "pathValidation",
+      results: [
+        { path: "C:\\a.md", ok: true },
+        { path: "C:\\dir", ok: false },
+      ],
+    } as HostToWeb);
+    assert.equal(first.pathOk?.["C:\\a.md"], true);
+    assert.equal(first.pathOk?.["C:\\dir"], false);
+    const second = reducer(first, {
+      kind: "pathValidation",
+      results: [{ path: "C:\\b.md", ok: true }],
+    } as HostToWeb);
+    assert.equal(second.pathOk?.["C:\\a.md"], true);
+    assert.equal(second.pathOk?.["C:\\b.md"], true);
+  });
+});

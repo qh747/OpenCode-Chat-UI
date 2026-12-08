@@ -58,6 +58,8 @@ export interface ChatState {
   errors: string[];
   fileResults: Record<string, { path: string; name: string }[]>;
   pickedPaths: Record<string, string[]>;
+  /** 行内代码路径的悬浮手型校验结果（host stat：存在且非目录才 true）。 */
+  pathOk: Record<string, boolean>;
   stagedImages: Record<string, { path: string; name: string }>;
   historyGroups: HistoryGroup[];
   /** Tokens of the latest billed assistant message — the context gauge value. */
@@ -98,6 +100,7 @@ export const initialState: ChatState = {
   errors: [],
   fileResults: {},
   pickedPaths: {},
+  pathOk: {},
   stagedImages: {},
   historyGroups: [],
   editors: [],
@@ -244,6 +247,15 @@ export function reducer(state: ChatState, message: HostToWeb): ChatState {
       return { ...state, catalog: message.catalog, catalogLoaded: true };
     case "editors":
       return { ...state, editors: message.editors };
+    case "pathValidation": {
+      // 行内代码悬浮手型的校验结果按 path 幂等合并（host stat：存在且
+      // 非目录才 true）。
+      const pathOk = { ...state.pathOk };
+      for (const result of message.results) {
+        pathOk[result.path] = result.ok;
+      }
+      return { ...state, pathOk };
+    }
     case "attachmentPreview":
       return {
         ...state,

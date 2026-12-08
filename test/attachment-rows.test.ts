@@ -41,6 +41,8 @@ function render(messages: MessageInfo[]): string {
       onOpenPath: () => {},
       onOpenFile: () => {},
       onCopyCode: () => {},
+      pathOk: {},
+      onValidatePaths: () => {},
     }),
   );
 }

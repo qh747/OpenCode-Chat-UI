@@ -27,6 +27,8 @@ export function App({ state, send, composerHandleRef }: Props) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
   const consumedPicks = useRef(new Set<string>());
+  /** 已送出悬浮校验的行内代码路径：去重防重复请求（结果按 path 幂等合并）。 */
+  const validatedPaths = useRef(new Set<string>());
   const consumedImages = useRef(new Set<string>());
   /** 未消费 staged 图的首次出现时间，用于 30s 超时放弃。 */
   const imageSeenAt = useRef(new Map<string, number>());
@@ -453,6 +455,14 @@ export function App({ state, send, composerHandleRef }: Props) {
             onOpenFile={(path, start, end) => send({ kind: "openFile", path, start, end })}
             onCopyCode={(text) => send({ kind: "copyCode", text })}
             onOpenPath={(path) => send({ kind: "openPath", path })}
+            pathOk={state.pathOk}
+            onValidatePaths={(paths) => {
+              const fresh = paths.filter((p) => !validatedPaths.current.has(p));
+              fresh.forEach((p) => validatedPaths.current.add(p));
+              if (fresh.length > 0) {
+                send({ kind: "validatePaths", paths: fresh });
+              }
+            }}
           />
         )}
         <ConversationErrors errors={state.errors} />

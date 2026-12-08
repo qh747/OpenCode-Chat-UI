@@ -148,10 +148,14 @@ function ThinkingRow({
   part,
   streaming,
   onOpenPath,
+  pathOk,
+  onValidatePaths,
 }: {
   part: Extract<AssistantContent, { type: "reasoning" }>;
   streaming: boolean;
   onOpenPath: (path: string) => void;
+  pathOk: Record<string, boolean>;
+  onValidatePaths: (paths: string[]) => void;
 }) {
   const created = part.time?.created;
   const completed = part.time?.completed;
@@ -172,6 +176,8 @@ function ThinkingRow({
           text={stripTrailingMarkers(part.text)}
           className="thinking-body"
           onOpenPath={onOpenPath}
+          pathOk={pathOk}
+          onValidatePaths={onValidatePaths}
           // While the message streams, a reasoning part without `completed`
           // may still be growing; a finished message's part lacks `completed`
           // only because the turn was interrupted, and renders normally.
@@ -188,9 +194,19 @@ interface AssistantProps {
   onOpenUrl: (url: string) => void;
   onCopyCode: (text: string) => void;
   onOpenPath: (path: string) => void;
+  pathOk: Record<string, boolean>;
+  onValidatePaths: (paths: string[]) => void;
 }
 
-function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode, onOpenPath }: AssistantProps) {
+function AssistantMessage({
+  message,
+  streaming,
+  onOpenUrl,
+  onCopyCode,
+  onOpenPath,
+  pathOk,
+  onValidatePaths,
+}: AssistantProps) {
   if (message.type !== "assistant") {
     return null;
   }
@@ -228,8 +244,10 @@ function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode, onOpenPat
               onOpenUrl={onOpenUrl}
               onCopyCode={onCopyCode}
               onOpenPath={onOpenPath}
+              pathOk={pathOk}
+              onValidatePaths={onValidatePaths}
             />
-          );
+          )
         }
         if (part.type === "reasoning") {
           return (
@@ -238,6 +256,8 @@ function AssistantMessage({ message, streaming, onOpenUrl, onCopyCode, onOpenPat
               part={part}
               streaming={streaming}
               onOpenPath={onOpenPath}
+              pathOk={pathOk}
+              onValidatePaths={onValidatePaths}
             />
           );
         }
@@ -466,6 +486,8 @@ interface Props {
   onOpenFile: (path: string, start?: number, end?: number) => void;
   onCopyCode: (text: string) => void;
   onOpenPath: (path: string) => void;
+  pathOk: Record<string, boolean>;
+  onValidatePaths: (paths: string[]) => void;
 }
 
 export function MessageList({
@@ -478,6 +500,8 @@ export function MessageList({
   onOpenFile,
   onCopyCode,
   onOpenPath,
+  pathOk,
+  onValidatePaths,
 }: Props) {
   const [preview, setPreview] = useState<AttachmentItem | undefined>(undefined);
   const visible = messages.filter((m) => m.type === "user" || m.type === "assistant");
@@ -524,6 +548,8 @@ export function MessageList({
                 onOpenUrl={onOpenUrl}
                 onCopyCode={onCopyCode}
                 onOpenPath={onOpenPath}
+                pathOk={pathOk}
+                onValidatePaths={onValidatePaths}
               />
             </Fragment>
           );
