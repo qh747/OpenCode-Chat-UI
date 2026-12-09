@@ -15,6 +15,23 @@ const UNIX_EXECUTABLES = ["opencode"];
 /** Bounded scan: a PATH with dead network entries must not stall startup. */
 const RESOLVE_TIMEOUT_MS = 8_000;
 
+/**
+ * PATH/设置命中的 .cmd/.bat 优先解析成真实可执行文件；解析失败保留 shim，
+ * 由调用方经 shell 启动（既有行为）。
+ */
+async function preferShimTarget(
+  candidate: string,
+  source: ResolvedBinary["source"],
+): Promise<ResolvedBinary> {
+  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(candidate)) {
+    const target = await resolveShimTarget(candidate);
+    if (target) {
+      return { path: target, source };
+    }
+  }
+  return { path: candidate, source };
+}
+
 function pathCandidates(): string[] {
   const pathEnv = process.env.PATH ?? "";
   const names = process.platform === "win32" ? WINDOWS_EXECUTABLES : UNIX_EXECUTABLES;
@@ -72,6 +89,46 @@ async function executableExists(candidate: string): Promise<boolean> {
   }
 }
 
+/**
+ * 解析 npm 生成的 .cmd/.bat shim，返回它直接启动的真实可执行文件。
+ *
+ * npm 在 Windows 上生成 `"%dp0%<相对路径>" %*` 形式的 shim；经 shell 启动
+ * 只能杀掉 cmd，真实 server 会变成孤儿。解析成功时调用方可直接 spawn 真实
+ * 可执行文件（不经 shell）。以下情况返回 null，由调用方回退到 shell：
+ * - shim 通过 node 等包装器启动脚本（直接启动会丢掉脚本参数）；
+ * - 目标不存在，或路径依赖无法展开的环境变量。
+ */
+export async function resolveShimTarget(shimPath: string): Promise<string | null> {
+  let text: string;
+  try {
+    text = await fs.readFile(shimPath, "utf8");
+  } catch {
+    return null;
+  }
+  const line = text
+    .split(/\r?\n/)
+    .reverse()
+    .find((entry) => entry.includes("%*"));
+  if (!line) {
+    return null;
+  }
+  // %dp0% / %~dp0% 都指向 shim 所在目录（末尾带分隔符）。
+  const dp0 = path.dirname(shimPath) + path.sep;
+  const beforeArgs = line.slice(0, line.indexOf("%*")).replace(/%~?dp0%/gi, dp0);
+  const tokens = [...beforeArgs.matchAll(/"([^"]*)"/g)]
+    .map((match) => match[1] ?? "")
+    .filter((token) => token.length > 0);
+  if (tokens.length !== 1) {
+    return null;
+  }
+  const candidate = tokens[0]!;
+  if (/%[^%]+%/.test(candidate) || !path.isAbsolute(candidate)) {
+    return null;
+  }
+  const normalized = path.normalize(candidate);
+  return (await executableExists(normalized)) ? normalized : null;
+}
+
 /** Expand glob-style `*` segments (used for versioned desktop CLI dirs). */
 async function expandGlobCandidates(candidates: string[]): Promise<string[]> {
   const expanded: string[] = [];
@@ -105,7 +162,7 @@ export async function resolveBinary(settingPath: string, log?: ResolveLogger): P
 
   if (settingPath.trim()) {
     if (await executableExists(settingPath.trim())) {
-      return { path: settingPath.trim(), source: "setting" };
+      return preferShimTarget(settingPath.trim(), "setting");
     }
     say(`configured opencode.path does not exist: ${settingPath}`);
   }
@@ -131,7 +188,7 @@ export async function resolveBinary(settingPath: string, log?: ResolveLogger): P
     say(`scanning ${candidates.length} PATH candidates for opencode binary`);
     for (const candidate of candidates) {
       if (await executableExists(candidate)) {
-        return { path: candidate, source: "path" };
+        return preferShimTarget(candidate, "path");
       }
     }
     return null;

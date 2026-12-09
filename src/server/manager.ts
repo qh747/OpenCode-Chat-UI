@@ -27,6 +27,11 @@ export interface ServerManagerOptions {
   commandSpec?: (port: number) => { command: string; args: string[] };
   spawnImpl?: typeof spawn;
   healthTimeoutMs?: number;
+  /**
+   * 测试缝：自有 server 的进程树终止。返回 false 表示未执行，回退到
+   * 既有 SIGTERM→SIGKILL 信号路径。未注入时 Windows 用 taskkill。
+   */
+  terminateTree?: (pid: number) => Promise<boolean>;
 }
 
 const LOG_RING_LIMIT = 200;
@@ -329,27 +334,72 @@ export class ServerManager {
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       return;
     }
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // already gone
-        }
-        resolve();
-      }, 3_000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
+    const terminate =
+      this.options.terminateTree ?? (process.platform === "win32" ? terminateProcessTree : undefined);
+    if (terminate && child.pid !== undefined) {
       try {
-        child.kill("SIGTERM");
+        if (await terminate(child.pid)) {
+          await waitForExit(child, 3_000);
+          return;
+        }
       } catch {
-        clearTimeout(timer);
-        resolve();
+        // 注入实现失败：退回既有信号路径
       }
-    });
+    }
+    await signalTerminate(child);
   }
+}
+
+/**
+ * Windows 上用 taskkill 终止整棵进程树：shell 启动的 shim 会拉起真实
+ * server 子进程，只杀父进程会留下孤儿。返回 taskkill 是否成功。
+ */
+export function terminateProcessTree(pid: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.once("error", () => resolve(false));
+    killer.once("exit", (code) => resolve(code === 0));
+  });
+}
+
+/** 既有行为：SIGTERM，3 秒未退出再 SIGKILL。 */
+function signalTerminate(child: ChildProcess): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+      resolve();
+    }, 3_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
+
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 export function message(error: unknown): string {
