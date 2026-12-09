@@ -1,10 +1,18 @@
+import { dom } from "./dom-setup";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createRoot } from "react-dom/client";
+import { act } from "react-dom/test-utils";
 import { HistoryMenu } from "../webview-ui/HistoryMenu";
+import { setLocale, t } from "../src/util/i18n";
 import type { HistoryRow } from "../src/util/sessions";
 import type { Dispatch } from "../webview-ui/state";
+import type { WebToHost } from "../src/webview/protocol";
+
+// 静态断言按 en 文案比对，先锁 locale；派发用例走真实 DOM 点击。
+setLocale("en");
 
 const dispatch: Dispatch = () => {};
 const onOpen = () => {};
@@ -78,5 +86,49 @@ describe("current-session highlight walks up to the parent (spec D3)", () => {
 
   test("no row is highlighted for an id the menu does not list", () => {
     assert.doesNotMatch(renderMenu("ses_missing"), /is-current/);
+  });
+});
+
+describe("every row can be archived (spec Track 2)", () => {
+  test("archive is the fifth inline action with the localized title", () => {
+    const html = renderMenu(undefined, [idle]);
+    const actions = html.match(/class="history-action[ "]/g) ?? [];
+    assert.equal(actions.length, 5);
+    assert.match(html, new RegExp(`title="${t("archiveTitle")}"`));
+  });
+
+  test("clicking archive dispatches the row target without a session stamp, then closes the menu", () => {
+    const messages: WebToHost[] = [];
+    const container = document.getElementById("root") as HTMLElement;
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        createElement(HistoryMenu, {
+          dispatch: (message: WebToHost) => messages.push(message),
+          groups: [{ label: "Today", sessions: [idle] }],
+          currentSessionId: undefined,
+          onOpen,
+          initialOpen: true,
+        }),
+      );
+    });
+
+    const button = container.querySelector(
+      `[title="${t("archiveTitle")}"]`,
+    ) as HTMLButtonElement | null;
+    assert.ok(button, "archive button must be mounted");
+    act(() => {
+      button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    });
+
+    // 与重命名 / 删除同族：目标是行 id，不带会话戳（不进 StampedAction）。
+    assert.deepEqual(messages, [{ kind: "archiveSession", id: "ses_idle" }]);
+    // 点完即关菜单，下次打开现拉。
+    assert.equal(
+      container.querySelector(`[title="${t("archiveTitle")}"]`),
+      null,
+      "archive menu must close after the click",
+    );
+    act(() => root.unmount());
   });
 });

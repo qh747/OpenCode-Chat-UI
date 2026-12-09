@@ -216,6 +216,7 @@ export type WebToHost =
   | { kind: "runCommand"; command: string; arguments: string }
   | { kind: "renameSession"; id: string; currentTitle?: string }
   | { kind: "deleteSession"; id: string }
+  | { kind: "archiveSession"; id: string }
   | { kind: "forkSession"; id: string }
   | { kind: "exportSession"; id: string }
   | { kind: "openSourceControl" }
