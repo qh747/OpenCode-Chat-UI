@@ -89,6 +89,19 @@ describe("current-session highlight walks up to the parent (spec D3)", () => {
   });
 });
 
+describe("inline actions share one icon family", () => {
+  test("all five actions draw the same 14px line SVG, none a mixed text glyph", () => {
+    const html = renderMenu(undefined, [idle]);
+    const actions = html.match(/<button class="history-action[^"]*"[\s\S]*?<\/button>/g) ?? [];
+    assert.equal(actions.length, 5);
+    for (const action of actions) {
+      assert.match(action, /<svg width="14" height="14"/, "每个动作都必须渲染同一尺寸的线性图标");
+    }
+    // 旧实现混用文字字形（emoji 归档图标与其它字形基线不一致），不再出现。
+    assert.doesNotMatch(html, /🗄/);
+  });
+});
+
 describe("every row can be archived (spec Track 2)", () => {
   test("archive is the fifth inline action with the localized title", () => {
     const html = renderMenu(undefined, [idle]);
