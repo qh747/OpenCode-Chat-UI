@@ -40,6 +40,7 @@ import "./git-status.test";
 import "./i18n.test";
 import "./live-segments.test";
 import "./manager.test";
+import "./orphan-cleanup.test";
 import "./server-shim.test";
 import "./message-attachments.test";
 import "./messages-order.test";
