@@ -36,6 +36,35 @@ describe("session-scoped client routes", () => {
     assert.deepEqual(calls, ["http://127.0.0.1:1/api/session/abc/model"]);
   });
 
+  test("fork sends an empty JSON object because the server requires a body", async () => {
+    const calls: string[] = [];
+    const bodies: Array<{ body: string | undefined; contentType: string | undefined }> = [];
+    const client = new OpencodeClient({
+      baseUrl: "http://127.0.0.1:1",
+      password: "x",
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push(String(url));
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        bodies.push({
+          body: init?.body === undefined ? undefined : String(init.body),
+          contentType: headers["Content-Type"],
+        });
+        return new Response(JSON.stringify({ data: { id: "forked" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const forked = await client.forkSession("abc");
+
+    assert.equal(forked.id, "forked");
+    assert.deepEqual(calls, ["http://127.0.0.1:1/api/session/abc/fork"]);
+    // opencode 的 fork requestBody 是 required object；空 body 会被 400
+    // InvalidRequestError("Expected object") 拒绝。
+    assert.deepEqual(bodies, [{ body: "{}", contentType: "application/json" }]);
+  });
+
   test("a session diff can ask for the whole session's turn range", async () => {
     const calls: string[] = [];
     const client = makeClient(calls);

@@ -294,6 +294,9 @@ export class OpencodeClient {
     const result = await this.request<{ data: SessionInfo }>(
       "POST",
       sessionPath(id, "/fork"),
+      // 服务端的 fork requestBody 是 required object（`before?`）；空 body 会被
+      // 400 InvalidRequestError("Expected object") 拒绝，省略 before 表示复制全量历史。
+      {},
     );
     return result.data;
   }
