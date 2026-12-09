@@ -33,12 +33,18 @@ function diff(file: string): FileDiffInfo {
   return { file, status: "modified", additions: 1, deletions: 0, patch: "" };
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 /** User turn + assistant that wrote these files（归属反转后归因过滤器认的
@@ -68,16 +74,22 @@ function controllerWith(
   messages: MessageInfo[] = [],
 ) {
   const posted: PostedDiff[] = [];
+  const errors: string[] = [];
   const controller = {
-    sessionId: sessionID,
+    sessionId: sessionID as string | undefined,
     diffs: [] as FileDiffInfo[],
     diffRequest: 0,
     posted,
+    errors,
     isSubagentSession: false,
     client: () => client,
     turnMessages: async () => messages,
-    safeCall: async (fn: () => unknown) => {
-      await fn();
+    // 真 safeCall：过期错误的抑制逻辑本身在测（第二个参数是 stale 判定）。
+    safeCall: proto.safeCall,
+    post: (message: { kind: string; message?: string }) => {
+      if (message.kind === "error" && message.message) {
+        errors.push(message.message);
+      }
     },
     pollStale: proto.pollStale,
     pollSessionCurrent: proto.pollSessionCurrent,
@@ -350,6 +362,48 @@ describe("diff refresh scoping", () => {
       controller.posted.map((entry) => entry.diffs),
       [[]],
     );
+  });
+
+  // 归档/删除当前会话时，归档提交后服务端会拒绝该会话的 diff 查询（实测
+  // 500）。归档前已发出的在途轮询醒来时会话已经拆除，它的错误属于旧请求，
+  // 不得弹成用户可见横幅；当前轮询的错误仍要照常上报。
+  test("a diff error that lands after the session was torn down stays silent", async () => {
+    const pending = deferred<{ data: FileDiffInfo[] }>();
+    const controller = controllerWith(
+      "ses_a",
+      { sessionDiff: () => pending.promise },
+      turn(["a.ts"]),
+    );
+
+    const request = run(controller);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // teardownCurrentSession: the session is gone and the poll token is bumped.
+    controller.sessionId = undefined;
+    controller.diffRequest += 1;
+    pending.reject(
+      new Error(
+        'opencode API 500 on http://127.0.0.1:1/api/session/ses_a/diff?from=msg_u1&to=msg_u1: {"_tag":"UnknownError"}',
+      ),
+    );
+    await request;
+
+    assert.deepEqual(controller.errors, [], "拆除后的迟到错误不得弹给用户");
+  });
+
+  test("a diff error for the current poll still surfaces", async () => {
+    const pending = deferred<{ data: FileDiffInfo[] }>();
+    const controller = controllerWith(
+      "ses_a",
+      { sessionDiff: () => pending.promise },
+      turn(["a.ts"]),
+    );
+
+    const request = run(controller);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    pending.reject(new Error("boom"));
+    await request;
+
+    assert.deepEqual(controller.errors, ["boom"]);
   });
 
   // 工票01（opencode-sidebar）：子代理视图不显示改动列表——连数据也不拉。

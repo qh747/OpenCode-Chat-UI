@@ -566,10 +566,15 @@ export class ChatController implements vscode.Disposable {
     this.broadcastState();
   }
 
-  private async safeCall(fn: () => unknown): Promise<void> {
+  private async safeCall(fn: () => unknown, stale?: () => boolean): Promise<void> {
     try {
       await Promise.resolve(fn());
     } catch (error) {
+      // 轮询已经过期（切会话/归档/更新的同会话轮询）时，错误属于旧请求，
+      // 不得弹给用户；真正的当前请求仍照常上报。
+      if (stale?.()) {
+        return;
+      }
       this.post({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
   }
@@ -1519,6 +1524,9 @@ export class ChatController implements vscode.Disposable {
     if (confirm !== t("archiveButton")) {
       return;
     }
+    // 归档后服务端不再接受该会话的 diff 查询（实测 500）。先作废在途/排队
+    // 的 diff 轮询，避免归档提交后仍去拉一次注定失败的 range diff。
+    ++this.diffRequest;
     try {
       await client.patchSession(id, { archived: true });
     } catch (error) {
@@ -1551,6 +1559,8 @@ export class ChatController implements vscode.Disposable {
   private teardownCurrentSession(id: string): void {
     this.dropSessionState(id);
     this.dismissed.clear();
+    // 拆除即作废在途的 diff 轮询：会话没了，迟到的答案与错误都不该再落地。
+    ++this.diffRequest;
     this.sessionId = undefined;
     this.messages = [];
     this.resetStreams();
@@ -2464,50 +2474,53 @@ export class ChatController implements vscode.Disposable {
     }
     const sessionID = this.sessionId;
     const request = ++this.diffRequest;
-    await this.safeCall(async () => {
-      const messages = await this.turnMessages(sessionID, client);
-      // Event bursts and session switches start overlapping polls. Applying a
-      // late answer would stamp A's files with B's session id (the webview
-      // accepts it) or let an older empty poll hide a newer result.
-      if (this.pollStale(request, this.diffRequest, sessionID)) {
-        return;
-      }
-      // The diff endpoint defaults to the newest turn alone, so a follow-up
-      // turn with no edits used to empty the list. Ask for the whole session
-      // range, then keep only the files this session's snapshots touched.
-      const result = await client.sessionDiff(sessionID, diffRange(messages));
-      if (this.pollStale(request, this.diffRequest, sessionID)) {
-        return;
-      }
-      // 空归因即空列表（ADR-0008 2026-11-22 修订：归属反转）：范围 diff 在
-      // 共享工作树上计算，归属只认本会话自己的 write/edit 输入路径——
-      // 快照声明（共享树窗口差）不参与归属。放行外来行会把其他会话
-      // （或本面板自己的 revert）造成的树变化灌进这个会话的列表。
-      // workspace 路径用于把写工具输入里的绝对路径相对化后再比对。
-      const attribution = attributionSet(messages, this.folder?.uri.fsPath);
-      const rows: FileDiffInfo[] = [];
-      for (const diff of result.data) {
-        if (!attribution.has(diffFileKey(diff.file))) {
-          continue;
+    await this.safeCall(
+      async () => {
+        const messages = await this.turnMessages(sessionID, client);
+        // Event bursts and session switches start overlapping polls. Applying a
+        // late answer would stamp A's files with B's session id (the webview
+        // accepts it) or let an older empty poll hide a newer result.
+        if (this.pollStale(request, this.diffRequest, sessionID)) {
+          return;
         }
-        // added 行磁盘真相兜底（spec 决策 Q8）：B 侧被写宽归因、或窗口
-        // 重载丢了内存记忆后复活的 added 行，文件多半已不在盘上，不显示。
-        // deleted 不查（文件不在盘上恰是其待处理常态），modified 无法廉价校验。
-        if (diff.status === "added" && !(await this.fileOnDisk(diff.file))) {
-          continue;
+        // The diff endpoint defaults to the newest turn alone, so a follow-up
+        // turn with no edits used to empty the list. Ask for the whole session
+        // range, then keep only the files this session's snapshots touched.
+        const result = await client.sessionDiff(sessionID, diffRange(messages));
+        if (this.pollStale(request, this.diffRequest, sessionID)) {
+          return;
         }
-        rows.push(diff);
-      }
-      // added 行的磁盘校验是 await 窗口：A 的 poll 在此挂起期间用户可能
-      // 已切到 B（switchSession 不递增 diffRequest，令牌不响），醒来后
-      // 无条件赋值会把 A 的行灌进 B 的 this.diffs，再经 postSnapshot 以
-      // B 的合法快照扇出。赋值前最后一次复查，窗口即闭合。
-      if (this.pollStale(request, this.diffRequest, sessionID)) {
-        return;
-      }
-      this.diffs = rows;
-      this.broadcastDiffs(sessionID);
-    });
+        // 空归因即空列表（ADR-0008 2026-11-22 修订：归属反转）：范围 diff 在
+        // 共享工作树上计算，归属只认本会话自己的 write/edit 输入路径——
+        // 快照声明（共享树窗口差）不参与归属。放行外来行会把其他会话
+        // （或本面板自己的 revert）造成的树变化灌进这个会话的列表。
+        // workspace 路径用于把写工具输入里的绝对路径相对化后再比对。
+        const attribution = attributionSet(messages, this.folder?.uri.fsPath);
+        const rows: FileDiffInfo[] = [];
+        for (const diff of result.data) {
+          if (!attribution.has(diffFileKey(diff.file))) {
+            continue;
+          }
+          // added 行磁盘真相兜底（spec 决策 Q8）：B 侧被写宽归因、或窗口
+          // 重载丢了内存记忆后复活的 added 行，文件多半已不在盘上，不显示。
+          // deleted 不查（文件不在盘上恰是其待处理常态），modified 无法廉价校验。
+          if (diff.status === "added" && !(await this.fileOnDisk(diff.file))) {
+            continue;
+          }
+          rows.push(diff);
+        }
+        // added 行的磁盘校验是 await 窗口：A 的 poll 在此挂起期间用户可能
+        // 已切到 B（switchSession 不递增 diffRequest，令牌不响），醒来后
+        // 无条件赋值会把 A 的行灌进 B 的 this.diffs，再经 postSnapshot 以
+        // B 的合法快照扇出。赋值前最后一次复查，窗口即闭合。
+        if (this.pollStale(request, this.diffRequest, sessionID)) {
+          return;
+        }
+        this.diffs = rows;
+        this.broadcastDiffs(sessionID);
+      },
+      () => this.pollStale(request, this.diffRequest, sessionID),
+    );
   }
 
   /** Stop showing a file, remembering which round of changes was dismissed. */
