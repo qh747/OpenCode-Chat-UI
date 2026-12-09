@@ -402,14 +402,15 @@ export class ServerManager {
 
   /**
    * 探测登记过的 server。只有端口明确拒连才算不可达；超时、鉴权失败
-   * （密码缺失/不匹配）都无法确认身份，必须返回 unknown 让登记留到下次。
+   * （密码缺失/不匹配）、以及 200 但响应体不是 opencode info（pid 复用后
+   * 端口被别的进程抢占）都无法确认身份，必须返回 unknown 让登记留到下次。
    */
   private async probeRegisteredServer(port: number, password: string): Promise<ProbeOutcome> {
     const timeoutMs = this.options.orphanRegistry?.probeTimeoutMs ?? 500;
     try {
-      const { status } = await probeServerInfo(port, password, timeoutMs);
+      const { status, body } = await probeServerInfo(port, password, timeoutMs);
       if (status === 200) {
-        return "reachable";
+        return isOpencodeInfo(body) ? "reachable" : "unknown";
       }
       // 401/403：server 还在，但密码缺失或不匹配，不能当成“端口上没人”。
       return status === 401 || status === 403 ? "unknown" : "unreachable";
@@ -631,6 +632,16 @@ function probeServerInfo(
   timeoutMs: number,
 ): Promise<{ status: number; body: string }> {
   return httpGetJson(`http://127.0.0.1:${port}/api/info`, basicAuth(password), timeoutMs);
+}
+
+/** opencode info 的身份标记：带非空字符串 version 的 JSON；其他 200 不算。 */
+function isOpencodeInfo(body: string): boolean {
+  try {
+    const info = JSON.parse(body) as { version?: unknown };
+    return typeof info.version === "string" && info.version.trim().length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Ask the OS for an ephemeral port. */

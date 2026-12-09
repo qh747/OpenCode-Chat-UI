@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { spawn, type SpawnOptions } from "node:child_process";
 import { ServerManager, type ServerManagerOptions } from "../src/server/manager";
 import {
@@ -366,8 +368,43 @@ test("keeps a registration when the probe cannot tell whether the server is aliv
   assert.equal(await store.password(42101), undefined, "密码缺失保持缺失，记录仍在");
 });
 
-test("keeps a registration when an earlier entry squeezes the probe budget", async () => {
-  // 第一条吃满单条预算后，第二条的剩余预算被压到接近 0；此时超时只能
+test("does not treat a foreign 200 response as this server", async (t) => {
+  // server 已死 + pid 被复用 + 端口恰好被一个忽略鉴权、无条件 200 的进程
+  // 抢占时，不能凭状态码就把登记的 pid 当成自己的 server 去终止。
+  const foreign = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ hello: "not-opencode" }));
+  });
+  await new Promise<void>((resolve) => foreign.listen(0, "127.0.0.1", resolve));
+  const port = (foreign.address() as AddressInfo).port;
+  t.after(() => foreign.close());
+
+  const store = new FakeStore();
+  await store.add({ pid: 42301, port, ownerPid: 72301 }, "reused-pid-secret");
+  const terminated: number[] = [];
+  const { manager } = makeManager({
+    commandSpec: (freePort) => ({
+      command: process.execPath,
+      args: [mockServer, String(freePort)],
+    }),
+    orphanRegistry: {
+      store,
+      isOwnerAlive: () => false,
+      terminatePid: async (pid) => {
+        terminated.push(pid);
+        return true;
+      },
+    },
+  });
+  t.after(() => manager.dispose());
+
+  await manager.start();
+
+  assert.deepEqual(terminated, [], "200 但响应体不是 opencode info 时不得终止登记的 pid");
+  assert.ok(store.entries.has(42301), "无法确认身份时必须保留登记");
+});
+
+test("keeps a registration when an earlier entry squeezes the probe budget", async () => {  // 第一条吃满单条预算后，第二条的剩余预算被压到接近 0；此时超时只能
   // 说明“来不及探测”，不能当作不可达而丢弃记录。
   const store = new FakeStore();
   await store.add({ pid: 42201, port: 42201, ownerPid: 72201 }, "slow-secret");
