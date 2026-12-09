@@ -204,6 +204,9 @@ const en = {
   sessionNamePrompt: "Session name",
   deleteSessionConfirm: "Delete this session?",
   deleteButton: "Delete",
+  archiveSessionConfirm:
+    "Archive this session? It will be hidden from the history list; the transcript stays on the server.",
+  archiveButton: "Archive",
   exportedTo: "Session exported to {path}",
   attachFilesPicker: "Attach files as context",
 
@@ -456,6 +459,8 @@ const zhCn: Record<MessageKey, string> = {
   sessionNamePrompt: "会话名称",
   deleteSessionConfirm: "删除此会话？",
   deleteButton: "删除",
+  archiveSessionConfirm: "归档此会话？它将从历史列表隐藏，Transcript 仍保留在服务端。",
+  archiveButton: "归档",
   exportedTo: "会话已导出到 {path}",
   attachFilesPicker: "选择要附加为上下文的文件",
 

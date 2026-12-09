@@ -14,6 +14,8 @@ import type {
 } from "../src/opencode/types";
 import type { SubagentJob } from "../src/util/subagents";
 import type { OpencodeClient } from "../src/opencode/client";
+import { t } from "../src/util/i18n";
+import { window } from "./vscode-stub";
 
 const method = <T,>(name: string): T =>
   (ChatController.prototype as unknown as Record<string, T>)[name] as T;
@@ -201,10 +203,21 @@ function host(options: {
   };
 }
 
+/** 归档先弹确认框；默认用例回答“归档”，取消场景直接用 undefined。 */
+async function confirmingArchive<T>(run: () => Promise<T>): Promise<T> {
+  const previous = window.warningReply;
+  window.warningReply = t("archiveButton");
+  try {
+    return await run();
+  } finally {
+    window.warningReply = previous;
+  }
+}
+
 describe("archiving the open session tears it down to the empty state", () => {
   test("the server sees archived:true and the snapshot is cleared", async () => {
     const h = host({ sessionId: "ses_a" });
-    await h.archiveSession("ses_a");
+    await confirmingArchive(() => h.archiveSession("ses_a"));
 
     // 调用服务端已有的归档字段，不新增端点。
     assert.deepEqual(h.archiveCalls, [{ id: "ses_a", body: { archived: true } }]);
@@ -237,18 +250,33 @@ describe("archiving the open session tears it down to the empty state", () => {
         },
       },
     });
-    await h.archiveSession("ses_a");
+    await confirmingArchive(() => h.archiveSession("ses_a"));
 
     assert.equal(h.c.sessionId, "ses_a");
     assert.equal(h.snapshots.length, 0);
     assert.ok(h.posted.some((message) => message.kind === "error"));
+  });
+
+  test("cancelling the confirmation archives nothing and keeps the panel", async () => {
+    const h = host({ sessionId: "ses_a" });
+    const previous = window.warningReply;
+    window.warningReply = undefined;
+    try {
+      await h.archiveSession("ses_a");
+    } finally {
+      window.warningReply = previous;
+    }
+
+    assert.deepEqual(h.archiveCalls, [], "取消确认后不得调用归档接口");
+    assert.equal(h.c.sessionId, "ses_a");
+    assert.equal(h.snapshots.length, 0);
   });
 });
 
 describe("archiving another session leaves the open panel untouched", () => {
   test("no snapshot is posted and the open session's transcript survives", async () => {
     const h = host({ sessionId: "ses_a" });
-    await h.archiveSession("ses_b");
+    await confirmingArchive(() => h.archiveSession("ses_b"));
 
     assert.deepEqual(h.archiveCalls, [{ id: "ses_b", body: { archived: true } }]);
     assert.equal(h.snapshots.length, 0);
@@ -266,7 +294,7 @@ describe("archiving another session leaves the open panel untouched", () => {
     h.c.sessionQueues.push("ses_b", { id: "q1", text: "later", attachments: [] });
     h.c.sessionDismissed.stash("ses_b", new Map([["diff-1", "file.ts"]]));
 
-    await h.archiveSession("ses_b");
+    await confirmingArchive(() => h.archiveSession("ses_b"));
 
     assert.deepEqual(
       h.c.sessionQueues.state("ses_b").items.map((item) => item.id),

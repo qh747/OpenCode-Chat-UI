@@ -1511,6 +1511,14 @@ export class ChatController implements vscode.Disposable {
     if (!client) {
       return;
     }
+    const confirm = await vscode.window.showWarningMessage(
+      t("archiveSessionConfirm"),
+      { modal: true },
+      t("archiveButton"),
+    );
+    if (confirm !== t("archiveButton")) {
+      return;
+    }
     try {
       await client.patchSession(id, { archived: true });
     } catch (error) {
