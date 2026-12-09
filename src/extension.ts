@@ -74,6 +74,9 @@ export function activate(context: vscode.ExtensionContext): void {
     remove: (id: string) => {
       void deleteSessionFlow(host, id);
     },
+    archive: (id: string) => {
+      void chat.archiveSession(id);
+    },
     fork: (id: string) => {
       void chat.forkSession(id);
     },
