@@ -13,6 +13,13 @@ export interface HistoryActions {
   exportSession(id: string): void;
 }
 
+/** 行内动作的稳定标识：分派按键，不把 tooltip 文案当动作键。 */
+type HistoryAction = "rename" | "fork" | "export" | "archive" | "remove";
+
+interface HistoryActionButton extends vscode.QuickInputButton {
+  action: HistoryAction;
+}
+
 /**
  * History picker replacing the old sessions tree view: date-grouped
  * QuickPick; per-item buttons cover rename / fork / export / archive / delete.
@@ -46,6 +53,18 @@ export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActi
   for (const [label, list] of groupByDate(ordered)) {
     items.push({ label, kind: vscode.QuickPickItemKind.Separator });
     for (const session of list) {
+      const buttons: HistoryActionButton[] = [
+        { iconPath: new vscode.ThemeIcon("edit"), tooltip: "Rename", action: "rename" },
+        { iconPath: new vscode.ThemeIcon("copy"), tooltip: "Fork", action: "fork" },
+        {
+          iconPath: new vscode.ThemeIcon("export"),
+          tooltip: "Export as Markdown",
+          action: "export",
+        },
+        // 归档同样走服务端事实；文案走 i18n，与 webview 历史行一致。
+        { iconPath: new vscode.ThemeIcon("archive"), tooltip: t("archiveTitle"), action: "archive" },
+        { iconPath: new vscode.ThemeIcon("trash"), tooltip: "Delete", action: "remove" },
+      ];
       items.push({
         // 自动标题本地化（spec Q11a）：命中显示 t("newSession")，原样降级其他。
         label: displaySessionTitle(session.title, "Untitled"),
@@ -53,14 +72,7 @@ export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActi
         description: relativeTime(session.time.created),
         detail: session.id,
         sessionId: session.id,
-        buttons: [
-          { iconPath: new vscode.ThemeIcon("edit"), tooltip: "Rename" },
-          { iconPath: new vscode.ThemeIcon("copy"), tooltip: "Fork" },
-          { iconPath: new vscode.ThemeIcon("export"), tooltip: "Export as Markdown" },
-          // 归档同样走服务端事实；文案走 i18n，与 webview 历史行一致。
-          { iconPath: new vscode.ThemeIcon("archive"), tooltip: t("archiveTitle") },
-          { iconPath: new vscode.ThemeIcon("trash"), tooltip: "Delete" },
-        ],
+        buttons,
       });
     }
   }
@@ -81,16 +93,22 @@ export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActi
       return;
     }
     quickPick.hide();
-    if (button.tooltip === "Rename") {
-      actions.rename(sessionId, item.label);
-    } else if (button.tooltip === "Fork") {
-      actions.fork(sessionId);
-    } else if (button.tooltip === "Export as Markdown") {
-      actions.exportSession(sessionId);
-    } else if (button.tooltip === t("archiveTitle")) {
-      actions.archive(sessionId);
-    } else if (button.tooltip === "Delete") {
-      actions.remove(sessionId);
+    switch ((button as HistoryActionButton).action) {
+      case "rename":
+        actions.rename(sessionId, item.label);
+        break;
+      case "fork":
+        actions.fork(sessionId);
+        break;
+      case "export":
+        actions.exportSession(sessionId);
+        break;
+      case "archive":
+        actions.archive(sessionId);
+        break;
+      case "remove":
+        actions.remove(sessionId);
+        break;
     }
   });
   quickPick.show();

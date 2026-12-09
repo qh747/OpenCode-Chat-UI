@@ -83,6 +83,8 @@ interface HostStateView {
   revertMessageID: string | undefined;
   contextTokens: number | undefined;
   cacheHitRate: number | undefined;
+  sessionQueues: SessionQueues;
+  sessionDismissed: SessionDismissed;
 }
 
 interface ArchiveCall {
@@ -255,5 +257,23 @@ describe("archiving another session leaves the open panel untouched", () => {
     assert.deepEqual(h.c.messages.map((message) => message.id), ["u1"]);
     assert.deepEqual(h.c.earlierMessages.map((message) => message.id), ["u0"]);
     assert.deepEqual(h.storageUpdates, []);
+  });
+
+  test("a queued message in that session survives: archiving is not deletion", async () => {
+    // spec：归档只是服务端标记，回合继续执行。非当前会话的排队消息属于
+    // 那个会话的运行时状态，归档既不停回合也不丢队列。
+    const h = host({ sessionId: "ses_a" });
+    h.c.sessionQueues.push("ses_b", { id: "q1", text: "later", attachments: [] });
+    h.c.sessionDismissed.stash("ses_b", new Map([["diff-1", "file.ts"]]));
+
+    await h.archiveSession("ses_b");
+
+    assert.deepEqual(
+      h.c.sessionQueues.state("ses_b").items.map((item) => item.id),
+      ["q1"],
+      "非当前会话的队列必须保留",
+    );
+    assert.equal(h.snapshots.length, 0, "归档后台会话不触碰当前面板快照");
+    assert.equal(h.c.sessionDismissed.take("ses_b").size, 0, "列表层面的驻留记忆随归档丢弃");
   });
 });

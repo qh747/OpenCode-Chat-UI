@@ -23,11 +23,16 @@ still treated a durable record as proof of liveness.
 
 opencode v2's `sessions.active()` returns the busy periods the server process
 itself owns; durable execution events and claims are history and recovery
-records, not proof that a process is alive (`specs/v2/session.md`). Restart
-continuity exists only for managed services with a lifecycle, and a plain
-server never sweeps claims left by an unregistered sibling. A durable
-timestamp answers "when did a turn run"; it cannot answer "is a turn running
-here now".
+records, not proof that a process is alive. Restart continuity exists only for
+managed services with a lifecycle, and a plain server never sweeps claims left
+by an unregistered sibling. A durable timestamp answers "when did a turn run";
+it cannot answer "is a turn running here now".
+
+Evidence level: the upstream contract above is taken from opencode v2
+`specs/v2/session.md` (as of 2026-12-10) and has **not** been re-measured in
+this round — per CODING_STANDARDS.md "历史语义的证据链", treat it as a
+documented external claim, not as an observation made by this repository. The
+reload failure itself was reproduced locally on 2026-12-09 (spec Further Notes).
 
 ## Decision
 
@@ -47,20 +52,22 @@ Only authoritative paths recompute busy — full resync, opening a session, a
 rewind-point change. The turn-end meta refresh exists for token and cost
 readings and must not recompute busy, because the server's settlement window
 can leave `time.busy` leading for a moment. While busy, the panel polls meta
-every 2s, single-flight and silent on failure, stopping at turn end; this is
-the self-healing path for that settlement window and for the timestamp
-fallback mode.
+every 2s, single-flight and silent on failure, stopping at turn end; this
+closes the settlement window. In timestamp-fallback mode the poll only helps
+while the durable timestamps are still moving — it cannot unstick a record
+whose timestamps never change (see Consequences).
 
 External servers (`opencode.serverUrl`) get the same treatment: the rule is
 about the endpoint, not about who spawned the process.
 
 ## Alternatives rejected
 
-- **Timestamps plus polling only.** Polling narrows the stuck window but never
-  closes it for a dead process: re-reading the same stale timestamp just
-  re-derives `true` on every tick, so the poll runs forever and the panel stays
-  stuck. It also charges every busy session a timer to keep re-confirming a
-  wrong answer.
+- **Timestamps plus polling only.** Polling does not close the stuck window: a
+  dead process leaves `time.busy > time.idle` behind and nothing writes a newer
+  timestamp, so every tick re-reads the same record and re-derives `true`. The
+  poll therefore runs forever and the panel stays stuck; it also charges every
+  busy session a timer to keep re-confirming a wrong answer. The poll only
+  helps while the timestamps are still moving (the live settlement window).
 - **OR merge: busy if the table has it or the timestamps say so.** The OR
   preserves exactly the failure: after a reload the table is empty while the
   timestamp still leads, so the panel stays stuck. It also makes a correct
@@ -82,9 +89,13 @@ about the endpoint, not about who spawned the process.
   reply in the transcript; resending is the user's choice.
 - A finished turn's durable timestamps no longer paint a history row green, so
   the "permanently working" class of rows is gone.
-- The fallback keeps working against servers that lack the endpoint, but that
-  mode still carries the old bug class; the 2s poll bounds how long it can
-  persist once the turn really ends.
+- The fallback keeps working against servers that lack the endpoint, but it
+  keeps the old failure class. That is a degradation boundary, not a fix: if a
+  dead process left `time.busy > time.idle` and no newer `time.idle` is ever
+  written, the 2s poll re-reads the same record and re-derives `true` forever.
+  It cannot bound that stuck state. Recovery requires a real server-side idle
+  write (the session ran again elsewhere and finished) before a new window
+  reads it; without that, even reloading stays stuck.
 - "Endpoint unavailable" (`null`) and "empty table" must stay distinguishable
   in both consumers. Conflating them reintroduces the original bug; the
   distinction is pinned by the session-status tests and the panel harness.

@@ -1,3 +1,5 @@
+import { errorText } from "../util/errors";
+
 /**
  * 自管 server 的孤儿登记与清理（工单 02）。
  *
@@ -148,7 +150,7 @@ export async function sweepOrphanServers(
   try {
     entries = await store.list();
   } catch (error) {
-    log(`orphan sweep skipped: cannot read registrations (${describe(error)})`);
+    log(`orphan sweep skipped: cannot read registrations (${errorText(error)})`);
     return report;
   }
 
@@ -180,7 +182,7 @@ export async function sweepOrphanServers(
     try {
       terminated = await seams.terminate(entry.pid);
     } catch (error) {
-      log(`failed to terminate orphan server pid ${entry.pid}: ${describe(error)}`);
+      log(`failed to terminate orphan server pid ${entry.pid}: ${errorText(error)}`);
       terminated = false;
     }
     if (!terminated) {
@@ -224,7 +226,7 @@ async function safeRemove(
   try {
     await store.remove(pid);
   } catch (error) {
-    log(`failed to drop orphan registration for pid ${pid}: ${describe(error)}`);
+    log(`failed to drop orphan registration for pid ${pid}: ${errorText(error)}`);
   }
 }
 
@@ -245,8 +247,4 @@ async function withTimeout(probe: Promise<boolean>, timeoutMs: number): Promise<
       clearTimeout(timer);
     }
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

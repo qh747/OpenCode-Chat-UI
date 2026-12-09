@@ -75,6 +75,7 @@ function resyncController(options: {
     postedGit: undefined,
     busyMetaTimer: undefined as unknown as ReturnType<typeof setInterval>,
     busyMetaInFlight: false,
+    busyMetaEpoch: 0,
     host: { catalog: {}, folderPath: "/ws" },
     client: () => ({
       getSession: async () => ({ data: { title: "T", time: options.time } }),
@@ -211,6 +212,7 @@ describe("busy meta polling", () => {
       busy,
       busyMetaTimer: undefined as unknown as ReturnType<typeof setInterval>,
       busyMetaInFlight: false,
+      busyMetaEpoch: 0,
       post(message: Record<string, unknown>) {
         posted.push(message);
       },
@@ -276,6 +278,76 @@ describe("busy meta polling", () => {
     await flush();
 
     assert.equal(h.controller.busyMetaTimer, undefined);
+  });
+
+  test("a response that lands after the turn ended cannot set busy back", async (t) => {
+    // 回合结束 → stopBusyMetaPolling 已发生，但旧请求仍在飞行。它落地时
+    // 若照旧应用活跃表结果，就会把 busy 置回 true 并重启 2s 定时器。
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    const posted: Array<Record<string, unknown>> = [];
+    const controller = {
+      sessionId: "ses_a",
+      busy: true,
+      busyMetaTimer: undefined as unknown as ReturnType<typeof setInterval>,
+      busyMetaInFlight: false,
+      busyMetaEpoch: 0,
+      title: undefined as string | undefined,
+      agent: undefined as string | undefined,
+      model: undefined,
+      isSubagentSession: false,
+      parentSessionID: undefined as string | undefined,
+      sessionDirectory: undefined as string | undefined,
+      revertMessageID: undefined as string | undefined,
+      earlierMessages: [] as unknown[],
+      contextTokens: undefined,
+      cacheHitRate: undefined,
+      client: () => ({
+        getSession: async () => {
+          entered.resolve();
+          await gate.promise;
+          // 服务端结算窗口/回退模式下会短暂报告 busy 领先。
+          return { data: { title: "T", time: { busy: 9_000, idle: 8_000 } } };
+        },
+        activeSessions: async () => ({ data: { ses_a: { type: "primary" } } }),
+      }),
+      safeCall: async (fn: () => unknown) => {
+        await fn();
+      },
+      post(message: Record<string, unknown>) {
+        posted.push(message);
+      },
+      publishGit: () => {},
+      resetLoadedHistory: () => {},
+      refreshMessages: async () => {},
+      readActiveSessionIDs: proto.readActiveSessionIDs as (client: unknown) => Promise<Set<string> | null>,
+      refreshSessionMeta: proto.refreshSessionMeta as (options?: {
+        recomputeBusy?: boolean;
+        silent?: boolean;
+        epoch?: number;
+      }) => Promise<void>,
+      startBusyMetaPolling: proto.startBusyMetaPolling as () => void,
+      stopBusyMetaPolling: proto.stopBusyMetaPolling as () => void,
+      pollSessionMeta: proto.pollSessionMeta as () => Promise<void>,
+    };
+
+    controller.startBusyMetaPolling();
+    const polling = controller.pollSessionMeta();
+    await entered.promise;
+    // 回合结束：busy 归零、轮询停止，旧请求还挂着。
+    controller.busy = false;
+    controller.stopBusyMetaPolling();
+    gate.resolve();
+    await polling;
+
+    assert.equal(controller.busy, false, "旧响应不得把已结束的回合置回在跑");
+    assert.equal(controller.busyMetaTimer, undefined, "旧响应不得重启定时器");
+    assert.equal(
+      posted.some((message) => message.kind === "sessionMeta" && message.busy === true),
+      false,
+      "旧响应不得发布在跑的会话元信息",
+    );
   });
 });
 
