@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn, type SpawnOptions } from "node:child_process";
 import {
@@ -67,14 +69,20 @@ test("connects to an external server URL without spawning", async () => {
   });
   const reference = await spawned.manager.start(); // keep running as the "external" server
 
+  const terminated: number[] = [];
   const external = makeManager({
     settings: { path: "", serverUrl: reference.url },
+    terminateTree: async (pid) => {
+      terminated.push(pid);
+      return true;
+    },
   });
   const active = await external.manager.start();
   assert.equal(active.owned, false);
   assert.equal(active.version, "mock-1.0.0");
   assert.equal(external.getState(), "connected");
   await external.manager.dispose();
+  assert.deepEqual(terminated, [], "外部 server 不参与进程树终止");
   await spawned.manager.dispose();
 });
 
@@ -136,3 +144,106 @@ test("spawns .cmd shims through a shell on Windows (Node CVE-2024-27980 guard)",
   assert.equal(manager.currentState, "connected");
   await manager.dispose();
 });
+
+test("disposes an owned server through process-tree termination", async () => {
+  let childPid: number | undefined;
+  const terminated: number[] = [];
+  const { manager } = makeManager({
+    commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),
+    spawnImpl: ((command: string, args: readonly string[], options?: SpawnOptions) => {
+      const child = spawn(command, [...args], { ...options });
+      childPid = child.pid;
+      return child;
+    }) as unknown as typeof spawn,
+    terminateTree: async (pid) => {
+      terminated.push(pid);
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+      return true;
+    },
+  });
+
+  await manager.start();
+  assert.ok(childPid);
+  await manager.dispose();
+  assert.deepEqual(terminated, [childPid], "自管 server 终止应走进程树实现");
+});
+
+test("falls back to signal termination when process-tree termination fails", async () => {
+  let childPid: number | undefined;
+  let attempted = false;
+  const { manager } = makeManager({
+    commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),
+    spawnImpl: ((command: string, args: readonly string[], options?: SpawnOptions) => {
+      const child = spawn(command, [...args], { ...options });
+      childPid = child.pid;
+      return child;
+    }) as unknown as typeof spawn,
+    terminateTree: async () => {
+      attempted = true;
+      return false;
+    },
+  });
+
+  await manager.start();
+  assert.ok(childPid);
+  await manager.dispose();
+  assert.equal(attempted, true);
+  assert.throws(() => process.kill(childPid!, 0), "信号兜底必须真正终止进程");
+});
+
+test(
+  "kills the whole process tree of an owned server on Windows",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-tree-"));
+    let grandchildPid = 0;
+    t.after(async () => {
+      if (grandchildPid > 0) {
+        try {
+          process.kill(grandchildPid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+      await fs.rm(dir, { recursive: true, force: true });
+    });
+    const pidFile = path.join(dir, "grandchild.pid");
+    const launcher = path.join(dir, "launcher.mjs");
+    // 模拟 shim 路径：父进程再拉起真实 server 子进程。
+    await fs.writeFile(
+      launcher,
+      [
+        `import { spawn } from "node:child_process";`,
+        `import fs from "node:fs";`,
+        `const port = process.argv[2];`,
+        `const child = spawn(process.execPath, [${JSON.stringify(mockServer)}, port], { stdio: "inherit" });`,
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      ].join("\n"),
+    );
+    const { manager } = makeManager({
+      commandSpec: (port) => ({ command: process.execPath, args: [launcher, String(port)] }),
+    });
+
+    await manager.start();
+    grandchildPid = Number(await fs.readFile(pidFile, "utf8"));
+    assert.ok(grandchildPid > 0);
+
+    await manager.dispose();
+
+    const deadline = Date.now() + 3_000;
+    let alive = true;
+    while (alive && Date.now() < deadline) {
+      try {
+        process.kill(grandchildPid, 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false, "真实 server 子进程必须随父进程一起终止");
+  },
+);
