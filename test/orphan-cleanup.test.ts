@@ -404,7 +404,8 @@ test("does not treat a foreign 200 response as this server", async (t) => {
   assert.ok(store.entries.has(42301), "无法确认身份时必须保留登记");
 });
 
-test("keeps a registration when an earlier entry squeezes the probe budget", async () => {  // 第一条吃满单条预算后，第二条的剩余预算被压到接近 0；此时超时只能
+test("keeps a registration when an earlier entry squeezes the probe budget", async () => {
+  // 第一条吃满单条预算后，第二条的剩余预算被压到接近 0；此时超时只能
   // 说明“来不及探测”，不能当作不可达而丢弃记录。
   const store = new FakeStore();
   await store.add({ pid: 42201, port: 42201, ownerPid: 72201 }, "slow-secret");
