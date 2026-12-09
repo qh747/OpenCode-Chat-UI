@@ -135,6 +135,7 @@ function host(options: {
     clearSubagents: () => {},
     notify: () => {},
     stopPermissionPolling: () => {},
+    stopBusyMetaPolling: () => {},
     discardSnapshot: () => {},
     refreshSessionMeta: async () => {},
     editors: [],

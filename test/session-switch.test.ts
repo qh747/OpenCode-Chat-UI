@@ -52,6 +52,7 @@ function switchController(from: string, queue: QueuedMessage[]) {
     pendingAgent: undefined,
     pendingModel: undefined,
     busy: true,
+    stopBusyMetaPolling: () => {},
     // 与真类一致:queue 是当前会话键控状态的只读视图(不是自有数组)。
     get queue(): QueuedMessage[] {
       return controller.sessionQueues.state(controller.sessionId).items;

@@ -60,6 +60,9 @@ function sendControllerWith(stagedImages: Map<string, StagedImage>) {
     },
     startPermissionPolling() {},
     startSubagentPolling() {},
+    // 工单 03：忙碌期元信息轮询属于显示态副作用，本文件不测它。
+    startBusyMetaPolling() {},
+    stopBusyMetaPolling() {},
     renderableTranscript() {
       return controller.messages;
     },

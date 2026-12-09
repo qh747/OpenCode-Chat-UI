@@ -31,6 +31,7 @@ import { diffFileKey, diffRange, attributionSet } from "../util/session-diff";
 import {
   deriveSessionStatus,
   groupHistoryRowsByDate,
+  isSessionBusy,
   rootSessions,
   sortByCreatedDesc,
 } from "../util/sessions";
@@ -59,6 +60,17 @@ interface Sink {
 }
 
 const SCHEME = "opencode-diff-before";
+
+/** `refreshSessionMeta` 的刷新模式（工单 03 / ADR-0017）。 */
+interface SessionMetaOptions {
+  /**
+   * 只有权威路径（全量 resync、打开/创建会话、回滚点变化）才重算 busy。
+   * 回合结束的 token/费用刷新不重算，以免服务端结算窗口把它置回 true。
+   */
+  recomputeBusy?: boolean;
+  /** 忙碌期轮询：失败静默，不弹错误横幅。 */
+  silent?: boolean;
+}
 
 /**
  * Chat controller: one per window, driving any number of webview surfaces
@@ -209,6 +221,13 @@ export class ChatController implements vscode.Disposable {
 
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private metaRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * 忙碌期元信息轮询（工单 03）：每 2 秒静默重读一次会话元信息，作为
+   * 服务端结算窗口与旧 server 时间戳回退模式的自愈兜底。回合结束即停。
+   */
+  private busyMetaTimer: ReturnType<typeof setInterval> | undefined;
+  /** 单飞：上一次轮询未落地时，下一拍直接跳过，不叠加请求。 */
+  private busyMetaInFlight = false;
   private permissionTimer: ReturnType<typeof setInterval> | undefined;
   /** Subagents running under the current turn (polled; the server has no events). */
   private subagents: SubagentJob[] = [];
@@ -637,6 +656,7 @@ export class ChatController implements vscode.Disposable {
       // 泊出旧会话、载入新会话的空表（spec Q10）：新会话从零开始记忆。
       this.loadDismissed(sessionId);
       this.busy = false;
+      this.stopBusyMetaPolling();
       this.cacheHitRate = undefined;
       this.contextTokens = undefined;
       this.revertMessageID = undefined;
@@ -655,7 +675,7 @@ export class ChatController implements vscode.Disposable {
       if (pendingModel) {
         await this.safeCall(() => client.setModel(sessionId, pendingModel));
       }
-      await this.refreshSessionMeta();
+      await this.refreshSessionMeta({ recomputeBusy: true });
       // 落地：撤反馈，快照随即将头部翻到新会话。
       this.post({ kind: "creatingSession", creating: false });
       this.postSnapshot();
@@ -684,6 +704,7 @@ export class ChatController implements vscode.Disposable {
     // 否则旧会话的 busy 残留会让新会话误显“处理中”并污染 postHistory 戳记；
     // 若新会话真在跑，fullResync → refreshSessionMeta 会重新置位。
     this.busy = false;
+    this.stopBusyMetaPolling();
     await this.context.workspaceState.update(this.storageKey(), id);
     this.messages = [];
     this.resetLoadedHistory();
@@ -699,9 +720,8 @@ export class ChatController implements vscode.Disposable {
     this.clearSubagents();
     // 早快照（issue 04a）：同步清理一完成就翻 webview 的会话页——旧会话的
     // 队列条/输入框立刻消失，精神分裂窗口从 UI 侧关闭；fullResync 随后补
-    // 权威数据。此刻 busy 尚无新会话的可靠同步值（activeSessions 是异步
-    // 端点），先带复位标志，refreshSessionMeta（busy > idle 谓词）在一个
-    // 往返内纠正。
+    // 权威数据。此刻 busy 尚无新会话的可靠同步值（活跃表是异步端点），
+    // 先带复位标志，fullResync 的权威重算在一个往返内纠正。
     this.postSnapshot();
     await this.fullResync();
     await vscode.commands.executeCommand("opencode.chat.focus");
@@ -794,6 +814,7 @@ export class ChatController implements vscode.Disposable {
       this.busy = true;
       this.turnFailed = false;
       this.post({ kind: "busy", sessionID, busy: true });
+      this.startBusyMetaPolling();
       this.startPermissionPolling();
       this.startSubagentPolling();
       // Optimistic local bubble: the user sees their message instantly instead
@@ -1248,6 +1269,7 @@ export class ChatController implements vscode.Disposable {
     }
     this.busy = false;
     this.turnFailed = true;
+    this.stopBusyMetaPolling();
     this.stopPermissionPolling();
     this.post({ kind: "busy", sessionID, busy: false });
     const message = errorMessage(error);
@@ -1380,11 +1402,29 @@ export class ChatController implements vscode.Disposable {
       // 一并丢弃，随后 refreshMessages 按最新一页重建（否则快照里留下鬼影）。
       this.resetLoadedHistory();
       // Pick up the server's revert point before recomputing the context
-      // gauge, which stops at that point.
-      await this.refreshSessionMeta();
+      // gauge, which stops at that point. 回滚点变化是权威路径：重算 busy
+      // （工单 03），以免回滚后停留在旧回合的停止态。
+      await this.refreshSessionMeta({ recomputeBusy: true });
       await this.refreshMessages();
       await this.refreshDiffs();
     });
+  }
+
+  /**
+   * 读取服务端进程内活跃表。`null` 明确表示端点不可用（报错 / 响应缺
+   * `data`），与「活跃表为空」区分：空表意味着「可用且无人执行」，此时
+   * 不得回退 durable 时间戳（工单 03 / ADR-0017）。
+   */
+  private async readActiveSessionIDs(client: OpencodeClient): Promise<Set<string> | null> {
+    try {
+      const result = await client.activeSessions();
+      if (!result || typeof result.data !== "object" || result.data === null) {
+        return null;
+      }
+      return new Set(Object.keys(result.data));
+    } catch {
+      return null;
+    }
   }
 
   /** Fetch sessions and push date-grouped history to the webview menu. */
@@ -1394,7 +1434,7 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     await this.safeCall(async () => {
-      const [page, active, permissions] = await Promise.all([
+      const [page, activeIDs, permissions] = await Promise.all([
         client.listSessions({
           directory: this.host.folderPath,
           limit: 100,
@@ -1404,17 +1444,13 @@ export class ChatController implements vscode.Disposable {
           // limit 名额。本地 rootSessions 兜底防旧服务器忽略该参数。
           parentID: "null",
         }),
-        // Older servers may not expose the active-session map; a missing dot
-        // state is better than a history menu that refuses to open.
-        client
-          .activeSessions()
-          .catch(() => ({ data: {} as Record<string, { type?: string }> })),
+        // 进程内活跃表是历史行状态的事实（工单 03 / ADR-0017）；端点
+        // 不可用返回 null，与「活跃表为空」区分——后者是可用事实，不得
+        // 回退时间戳。这里也不再注入面板自身的 busy（本进程显示态不是
+        // 历史真值）。
+        this.readActiveSessionIDs(client),
         client.pendingPermissions(this.host.folderPath),
       ]);
-      const activeIDs = new Set(Object.keys(active.data));
-      if (this.busy && this.sessionId) {
-        activeIDs.add(this.sessionId);
-      }
       const blockedIDs = new Set(permissions.data.map((request) => request.sessionID));
       const rows: HistoryRow[] = page.data.map((session) => ({
         id: session.id,
@@ -1461,6 +1497,7 @@ export class ChatController implements vscode.Disposable {
         this.diffs = [];
         this.turnCache = undefined;
         this.busy = false;
+        this.stopBusyMetaPolling();
         this.sessionDirectory = undefined;
         this.worktree = undefined;
         void this.context.workspaceState.update(this.storageKey(), undefined);
@@ -1630,6 +1667,7 @@ export class ChatController implements vscode.Disposable {
         if (eventSession && eventSession === this.sessionId) {
           this.busy = true;
           this.post({ kind: "busy", sessionID: eventSession, busy: true });
+          this.startBusyMetaPolling();
           // 服务器拉起的回合（steer/continuation）也会启动子代理，
           // 轮询必须同样跟上（spec 分支 6）；已启动时为幂等 no-op。
           this.startSubagentPolling();
@@ -1650,6 +1688,7 @@ export class ChatController implements vscode.Disposable {
         if (eventSession === this.sessionId) {
           const wasBusy = this.busy;
           this.busy = false;
+          this.stopBusyMetaPolling();
           this.flushDeltas();
           this.post({ kind: "busy", sessionID: eventSession ?? "", busy: false });
           this.stopPermissionPolling();
@@ -1770,6 +1809,7 @@ export class ChatController implements vscode.Disposable {
           this.turnCache = undefined;
           this.dismissed.clear();
           this.busy = false;
+          this.stopBusyMetaPolling();
           this.sessionDirectory = undefined;
           this.worktree = undefined;
           this.clearSubagents();
@@ -1845,8 +1885,51 @@ export class ChatController implements vscode.Disposable {
     }
     this.metaRefreshTimer = setTimeout(() => {
       this.metaRefreshTimer = undefined;
+      // 只刷新 token/费用读数，不重算 busy（工单 03）：结算窗口里
+      // time.busy 可能仍领先，重算会把刚结束的回合置回「在跑」。
       void this.refreshSessionMeta();
     }, delayMs);
+  }
+
+  /**
+   * 忙碌期每 2 秒静默刷新一次元信息（工单 03）：服务端结算窗口里
+   * time.busy 可能短暂领先，旧 server 又只有时间戳回退——低频轮询让面板
+   * 在回合真正结束后自愈。单飞、失败静默、回合结束即停。
+   */
+  private startBusyMetaPolling(): void {
+    if (this.busyMetaTimer) {
+      return;
+    }
+    this.busyMetaTimer = setInterval(() => void this.pollSessionMeta(), 2_000);
+  }
+
+  private stopBusyMetaPolling(): void {
+    if (this.busyMetaTimer) {
+      clearInterval(this.busyMetaTimer);
+      this.busyMetaTimer = undefined;
+    }
+  }
+
+  private async pollSessionMeta(): Promise<void> {
+    if (this.busyMetaInFlight) {
+      return;
+    }
+    if (!this.busy) {
+      this.stopBusyMetaPolling();
+      return;
+    }
+    this.busyMetaInFlight = true;
+    try {
+      await this.refreshSessionMeta({ recomputeBusy: true, silent: true });
+      if (!this.busy) {
+        this.stopBusyMetaPolling();
+      }
+    } catch {
+      // 后台轮询失败不弹横幅：下一拍再试，回合结束即停。静默也由
+      // silent 模式保证——这里的 catch 只兜住实现外的意外 reject。
+    } finally {
+      this.busyMetaInFlight = false;
+    }
   }
 
   private async refreshMessages(): Promise<void> {
@@ -2393,7 +2476,7 @@ export class ChatController implements vscode.Disposable {
     });
   }
 
-  async refreshSessionMeta(): Promise<void> {
+  async refreshSessionMeta(options: SessionMetaOptions = {}): Promise<void> {
     if (!this.sessionId) {
       return;
     }
@@ -2402,8 +2485,12 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     const sessionID = this.sessionId;
-    await this.safeCall(async () => {
-      const result = await client.getSession(sessionID);
+    const run = async () => {
+      // 权威路径并行拉活跃表；端点不可用（null）才让 busy 回退时间戳。
+      const [result, activeIDs] = await Promise.all([
+        client.getSession(sessionID),
+        options.recomputeBusy ? this.readActiveSessionIDs(client) : Promise.resolve(null),
+      ]);
       // A late meta answer from the session the user just left would set the
       // new session's busy/title/model to the old one's values.
       if (sessionID !== this.sessionId) {
@@ -2430,11 +2517,17 @@ export class ChatController implements vscode.Disposable {
         this.resetLoadedHistory();
         void this.refreshMessages();
       }
-      // busy 双向重算：服务器侧 time.busy/time.idle 是持久 epoch 时间戳，
-      // "在跑"只能比较两者（busy > idle，与 sessions.ts 的
-      // deriveSessionStatus 同一事实）；!time.idle 会把任何跑过回合的
-      // 会话永久算成空闲（issue 03，ADR-0009）。
-      this.busy = (result.data.time.busy ?? 0) > (result.data.time.idle ?? 0);
+      if (options.recomputeBusy) {
+        // busy 的唯一事实是服务端进程内活跃表（工单 03 / ADR-0017）；
+        // durable 时间戳只在端点不可用时回退。旧实现无条件比较
+        // busy > idle，reload 后旧进程的残留时间戳让面板永久卡在停止态。
+        this.busy = isSessionBusy({ id: sessionID, time: result.data.time }, activeIDs);
+        if (this.busy) {
+          this.startBusyMetaPolling();
+        } else {
+          this.stopBusyMetaPolling();
+        }
+      }
       this.post({
         kind: "sessionMeta",
         sessionID,
@@ -2450,7 +2543,16 @@ export class ChatController implements vscode.Disposable {
         updated: result.data.time?.updated,
         cost: result.data.cost,
       });
-    });
+    };
+    if (options.silent) {
+      try {
+        await run();
+      } catch {
+        // 忙碌期轮询：失败不弹错误横幅，等下一拍。
+      }
+      return;
+    }
+    await this.safeCall(run);
   }
 
   async fullResync(): Promise<void> {
@@ -2465,7 +2567,8 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     await Promise.all([
-      this.refreshSessionMeta(),
+      // 全量 resync 是权威路径：重算 busy（工单 03）。
+      this.refreshSessionMeta({ recomputeBusy: true }),
       this.refreshMessages(),
       this.refreshPermissions(),
       this.refreshForms(),
@@ -2519,6 +2622,7 @@ export class ChatController implements vscode.Disposable {
   private clearTimers(): void {
     this.stopPermissionPolling();
     this.stopSubagentPolling();
+    this.stopBusyMetaPolling();
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = undefined;

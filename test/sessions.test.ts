@@ -25,18 +25,37 @@ describe("deriveSessionStatus", () => {
     assert.equal(deriveSessionStatus(session(), new Set(["ses_a"]), new Set()), "working");
   });
 
-  test("a busy timestamp newer than the idle one is working", () => {
+  test("an empty active map is authoritative: a newer busy timestamp alone is idle", () => {
+    // 世界观反转（工单 03 / ADR-0017）：活跃表可用时 working 只认活跃表，
+    // 不再 OR durable 时间戳。旧断言（busy > idle 即 working）锁的正是被
+    // 反转的语义——reload 后残留时间戳把已死回合永久染绿。
     assert.equal(
       deriveSessionStatus(session({ time: { busy: 3, idle: 2 } }), new Set(), new Set()),
+      "idle",
+    );
+  });
+
+  test("an unavailable active map falls back to the busy > idle comparison", () => {
+    assert.equal(
+      deriveSessionStatus(session({ time: { busy: 3, idle: 2 } }), null, new Set()),
       "working",
     );
   });
 
+  test("an unavailable active map with a finished turn is idle", () => {
+    assert.equal(
+      deriveSessionStatus(session({ time: { busy: 2, idle: 3 } }), null, new Set()),
+      "idle",
+    );
+  });
+
   test("running wins over the previous turn's failure", () => {
+    // 主题（在跑优先于上一回合失败）不变，只修 fixture：活跃表可用时
+    // 在跑的事实来自活跃表命中，而不是时间戳。
     assert.equal(
       deriveSessionStatus(
         session({ outcome: "failed", time: { busy: 3, idle: 2 } }),
-        new Set(),
+        new Set(["ses_a"]),
         new Set(),
       ),
       "working",
