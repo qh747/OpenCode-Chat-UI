@@ -179,6 +179,85 @@ test("keeps its registration when termination is not confirmed", async (t) => {
   }
 });
 
+test("keeps its registration when the process-tree helper reports failure", async (t) => {
+  // taskkill 失败/拒绝访问时，父进程可能已被信号兜底结束，但整棵树是否
+  // 清干净无法确认——登记必须留给下次 sweep 复核。
+  const store = new FakeStore();
+  let childPid: number | undefined;
+  const { manager } = makeManager({
+    commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),
+    spawnImpl: spawnMock((pid) => {
+      childPid = pid;
+    }),
+    terminateTree: async () => false,
+    orphanRegistry: { store, probe: async () => true },
+  });
+  t.after(() => manager.dispose());
+
+  await manager.start();
+  await manager.dispose();
+
+  assert.ok(store.entries.has(childPid!), "进程树终止未确认必须保留登记");
+  assert.ok(await store.password(childPid!), "进程树终止未确认必须保留密码");
+  try {
+    process.kill(childPid!, "SIGKILL");
+  } catch {
+    // 信号兜底已经结束进程
+  }
+});
+
+test("keeps its registration when the signal path never sees the child exit", async (t) => {
+  // 非 Windows 只有 SIGTERM：等不到 exit（超时/被忽略）就不得报“已确认”。
+  const store = new FakeStore();
+  let childPid: number | undefined;
+  const { manager } = makeManager({
+    commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),
+    spawnImpl: spawnMock((pid) => {
+      childPid = pid;
+    }),
+    // null = 禁用进程树，强制走信号路径（非 Windows 行为）。
+    terminateTree: null,
+    waitForExit: async () => false,
+    orphanRegistry: { store, probe: async () => true },
+  });
+  t.after(() => manager.dispose());
+
+  await manager.start();
+  await manager.dispose();
+
+  assert.ok(store.entries.has(childPid!), "未观测到退出必须保留登记");
+  try {
+    process.kill(childPid!, "SIGKILL");
+  } catch {
+    // 已结束
+  }
+});
+
+test("drops its registration when the signal path confirms the child exited", async (t) => {
+  const store = new FakeStore();
+  let childPid: number | undefined;
+  const { manager } = makeManager({
+    commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),
+    spawnImpl: spawnMock((pid) => {
+      childPid = pid;
+    }),
+    terminateTree: null,
+    waitForExit: async () => true,
+    orphanRegistry: { store, probe: async () => true },
+  });
+  t.after(() => manager.dispose());
+
+  await manager.start();
+  await manager.dispose();
+
+  assert.equal(store.entries.has(childPid!), false, "确认退出后必须注销登记");
+  try {
+    process.kill(childPid!, "SIGKILL");
+  } catch {
+    // 已结束
+  }
+});
+
 test("does not register or sweep when an external server is configured", async (t) => {
   const reference = makeManager({
     commandSpec: (port) => ({ command: process.execPath, args: [mockServer, String(port)] }),

@@ -5,10 +5,12 @@ import * as net from "node:net";
 import {
   isProcessAlive,
   sweepOrphanServers,
+  type OrphanSweepSeams,
   type RegistrationStore,
   type ServerRegistration,
 } from "./orphans";
 import { resolveBinary } from "./resolve";
+import { errorText } from "../util/errors";
 
 export type ServerState = "stopped" | "starting" | "connected" | "error";
 
@@ -34,10 +36,13 @@ export interface ServerManagerOptions {
   spawnImpl?: typeof spawn;
   healthTimeoutMs?: number;
   /**
-   * 测试缝：自有 server 的进程树终止。返回 false 表示未执行，回退到
-   * 既有 SIGTERM→SIGKILL 信号路径。未注入时 Windows 用 taskkill。
+   * 测试缝：自有 server 的进程树终止。返回 false 表示未能确认结束，回退到
+   * 既有 SIGTERM→SIGKILL 信号路径，结果按「未确认」处理。null 表示禁用
+   * 进程树、强制信号路径（非 Windows 行为）。未注入时 Windows 用 taskkill。
    */
-  terminateTree?: (pid: number) => Promise<boolean>;
+  terminateTree?: ((pid: number) => Promise<boolean>) | null;
+  /** 测试缝：等待子进程退出。返回 true 表示确认已退出，false 表示超时。 */
+  waitForExit?: (child: ChildProcess, timeoutMs: number) => Promise<boolean>;
   /**
    * 孤儿登记与清理接缝（工单 02）。未注入时不做登记也不清扫（外部 server
    * 本来也不参与）。生产环境由 host 传入 Memento + SecretStorage 实现。
@@ -45,18 +50,19 @@ export interface ServerManagerOptions {
   orphanRegistry?: OrphanRegistryOptions;
 }
 
-/** 孤儿登记表的注入面：登记读写、探测、owner 探活、按 pid 终止进程树。 */
-export interface OrphanRegistryOptions {
+/**
+ * 孤儿登记表的注入面：登记读写，加上与 sweep 同签名的探测 / owner 探活 /
+ * 按 pid 终止。能力签名复用 `OrphanSweepSeams`，不再重复声明一遍。
+ */
+export interface OrphanRegistryOptions
+  extends Partial<Omit<OrphanSweepSeams, "terminate">> {
   store: RegistrationStore;
-  /** 探测端口上是否仍有带登记密码应答的 opencode server。 */
-  probe?: (port: number, password: string) => Promise<boolean>;
-  /** ownerPid 是否仍活着；缺省用 process.kill(pid, 0)。 */
-  isOwnerAlive?: (pid: number) => boolean;
   /**
-   * 按 pid 终止整棵进程树；缺省复用 terminateTree，非 Windows 退化为信号。
-   * 返回 false 表示未能确认结束，登记保留给下次 sweep。
+   * 按 pid 终止整棵进程树（签名同 sweep 的 terminate）；缺省复用
+   * terminateTree，非 Windows 退化为信号。返回 false 表示未能确认结束，
+   * 登记保留给下次 sweep。
    */
-  terminatePid?: (pid: number) => Promise<boolean>;
+  terminatePid?: OrphanSweepSeams["terminate"];
   /** 单条探测超时（毫秒）。 */
   probeTimeoutMs?: number;
   /** 整轮清扫总超时（毫秒）。 */
@@ -150,7 +156,7 @@ export class ServerManager {
       const parsed = new URL(url);
       port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
     } catch (error) {
-      const detail = `invalid opencode.serverUrl: ${message(error)}`;
+      const detail = `invalid opencode.serverUrl: ${errorText(error)}`;
       this.log(detail);
       this.setState("error", detail);
       throw new Error(detail);
@@ -179,7 +185,7 @@ export class ServerManager {
       this.setState("connected");
       return this.server;
     } catch (error) {
-      const detail = `failed to reach opencode server at ${url}: ${message(error)}`;
+      const detail = `failed to reach opencode server at ${url}: ${errorText(error)}`;
       this.log(detail);
       this.setState("error", detail);
       throw new Error(detail);
@@ -300,7 +306,7 @@ export class ServerManager {
 
   private async waitHealthy(port: number, password: string): Promise<string | undefined> {
     const timeoutMs = this.options.healthTimeoutMs ?? 30_000;
-    const auth = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+    const auth = basicAuth(password);
     const deadline = Date.now() + timeoutMs;
     let exitReason: string | undefined;
     this.exitHandler = (reason) => { exitReason = reason; };
@@ -315,7 +321,7 @@ export class ServerManager {
       // node:http instead of fetch: VS Code may configure a global proxy
       // dispatcher for fetch, which cannot reach our loopback server.
       try {
-        const result = await httpGetJson(`http://127.0.0.1:${port}/api/info`, auth, 1_500);
+        const result = await probeServerInfo(port, password, 1_500);
         if (result.status === 200) {
           const info = JSON.parse(result.body) as { version?: string };
           this.exitHandler = undefined;
@@ -389,17 +395,15 @@ export class ServerManager {
         );
       }
     } catch (error) {
-      this.log(`orphan sweep failed: ${message(error)}`);
+      this.log(`orphan sweep failed: ${errorText(error)}`);
     }
   }
 
   /** 探测登记过的 server；密码来自密码存储，缺密码时按不可达处理。 */
   private async probeRegisteredServer(port: number, password: string): Promise<boolean> {
     const timeoutMs = this.options.orphanRegistry?.probeTimeoutMs ?? 500;
-    const auth = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
     try {
-      const result = await httpGetJson(`http://127.0.0.1:${port}/api/info`, auth, timeoutMs);
-      return result.status === 200;
+      return (await probeServerInfo(port, password, timeoutMs)).status === 200;
     } catch {
       return false;
     }
@@ -407,19 +411,20 @@ export class ServerManager {
 
   /** 清扫用的按 pid 终止：优先复用 01 的进程树机制，非 Windows 退化为信号。 */
   private orphanTerminator(): (pid: number) => Promise<boolean> {
-    const tree = this.options.terminateTree
-      ?? (process.platform === "win32" ? terminateProcessTree : undefined);
-    if (tree) {
-      return tree;
+    const tree = this.treeTerminator();
+    return (pid) =>
+      terminateAndConfirm(pid, tree, {
+        waitForExit: () => waitForPidExit(pid, ORPHAN_KILL_GRACE_MS),
+      });
+  }
+
+  /** 进程树终止器：null 显式禁用（信号路径），未注入时 Windows 用 taskkill。 */
+  private treeTerminator(): ((pid: number) => Promise<boolean>) | undefined {
+    const override = this.options.terminateTree;
+    if (override === null) {
+      return undefined;
     }
-    return async (pid) => {
-      try {
-        process.kill(pid, "SIGTERM");
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    return override ?? (process.platform === "win32" ? terminateProcessTree : undefined);
   }
 
   /** spawn 成功后登记自管 server；登记失败只记日志，不影响已可用的 server。 */
@@ -435,7 +440,7 @@ export class ServerManager {
       this.registration = entry;
       this.log(`registered owned server pid ${pid} on port ${port}`);
     } catch (error) {
-      this.log(`failed to register owned server pid ${pid}: ${message(error)}`);
+      this.log(`failed to register owned server pid ${pid}: ${errorText(error)}`);
     }
   }
 
@@ -460,13 +465,18 @@ export class ServerManager {
       await store.remove(entry.pid);
       this.log(`cleared orphan registration for pid ${entry.pid}`);
     } catch (error) {
-      this.log(`failed to clear orphan registration for pid ${entry.pid}: ${message(error)}`);
+      this.log(`failed to clear orphan registration for pid ${entry.pid}: ${errorText(error)}`);
     }
   }
 
   /**
-   * 终止自管进程；返回 false 表示没能确认整棵进程树结束（调用方需保留登记）。
-   * 注入实现抛错时仍走信号兜底，但结果按"未确认"处理。
+   * 终止自管进程；返回 true 表示已确认整棵进程树结束，false 表示未确认
+   * （调用方需保留登记给下次 sweep）。
+   *
+   * - 进程树实现报告失败（taskkill 拒绝访问等）：信号兜底仍尽力执行，但结果
+   *   按未确认处理——父进程退出不代表 shim 拉起的子树也消失了；
+   * - 只有信号路径（非 Windows）：SIGTERM 后必须观测到 exit 才算确认，
+   *   超时未退出再 SIGKILL，仍观测不到就返回 false。
    */
   private async killChild(): Promise<boolean> {
     const child = this.child;
@@ -474,23 +484,85 @@ export class ServerManager {
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       return true;
     }
-    let confirmed = true;
-    const terminate =
-      this.options.terminateTree ?? (process.platform === "win32" ? terminateProcessTree : undefined);
-    if (terminate && child.pid !== undefined) {
+    const awaitExit =
+      this.options.waitForExit ?? ((target, timeoutMs) => waitForExit(target, timeoutMs));
+    const pid = child.pid;
+    if (pid === undefined) {
+      // spawn 失败时没有 pid：只能按子进程对象尽力收尾。
       try {
-        if (await terminate(child.pid)) {
-          await waitForExit(child, 3_000);
-          return true;
-        }
+        child.kill("SIGTERM");
       } catch {
-        // 注入实现失败：退回既有信号路径，但结果按"未确认"处理
-        confirmed = false;
+        // already gone
       }
+      return awaitExit(child, 3_000);
     }
-    await signalTerminate(child);
-    return confirmed;
+    return terminateAndConfirm(pid, this.treeTerminator(), {
+      waitForExit: () => awaitExit(child, 3_000),
+      signal: (signal) => {
+        try {
+          child.kill(signal);
+        } catch {
+          // already gone
+        }
+      },
+    });
   }
+}
+
+/** 进程树终止确认后，按 pid 信号路径的等待预算。 */
+const ORPHAN_KILL_GRACE_MS = 1_000;
+
+interface TerminationSeams {
+  /** 观测进程是否已结束；返回 false 表示超时/无法确认。 */
+  waitForExit: () => Promise<boolean>;
+  /** 发送信号；缺省对 pid 调 process.kill。 */
+  signal?: (signal: NodeJS.Signals) => void;
+}
+
+/**
+ * 进程树终止 + 信号兜底的共享助手，`killChild` 与 `orphanTerminator` 共用。
+ * 返回是否已确认进程（树）结束：
+ * - 树实现成功：仍需观测到退出才算确认；
+ * - 树实现失败/未配置：SIGTERM → 等一轮 → SIGKILL → 再等一轮；树实现
+ *   明确失败时始终返回 false（可能只终止了父进程，子树仍在跑）。
+ */
+async function terminateAndConfirm(
+  pid: number,
+  tree: ((pid: number) => Promise<boolean>) | undefined,
+  seams: TerminationSeams,
+): Promise<boolean> {
+  const signal =
+    seams.signal ??
+    ((name: NodeJS.Signals) => {
+      try {
+        process.kill(pid, name);
+      } catch {
+        // 进程已不存在
+      }
+    });
+  if (tree) {
+    let treeKilled = false;
+    try {
+      treeKilled = await tree(pid);
+    } catch {
+      treeKilled = false;
+    }
+    if (treeKilled) {
+      return seams.waitForExit();
+    }
+    signal("SIGTERM");
+    if (!(await seams.waitForExit())) {
+      signal("SIGKILL");
+      await seams.waitForExit();
+    }
+    return false;
+  }
+  signal("SIGTERM");
+  if (await seams.waitForExit()) {
+    return true;
+  }
+  signal("SIGKILL");
+  return seams.waitForExit();
 }
 
 /**
@@ -508,50 +580,47 @@ export function terminateProcessTree(pid: number): Promise<boolean> {
   });
 }
 
-/** 既有行为：SIGTERM，3 秒未退出再 SIGKILL。 */
-function signalTerminate(child: ChildProcess): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already gone
-      }
-      resolve();
-    }, 3_000);
-    child.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
-  });
-}
-
-function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+/** 既有行为：SIGTERM，3 秒未退出再 SIGKILL；返回是否观测到子进程退出。 */
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, timeoutMs);
+    const timer = setTimeout(() => resolve(false), timeoutMs);
     child.once("exit", () => {
       clearTimeout(timer);
-      resolve();
+      resolve(true);
     });
   });
 }
 
-export function message(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return String(error);
+/** 按 pid 轮询进程是否已消失（无子进程句柄可等时用于确认终止）。 */
+async function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isProcessAlive(pid)) {
+      return true;
+    }
+    await delay(50);
   }
-  return error.cause instanceof Error
-    ? `${error.message} (${error.cause.message})`
-    : error.message;
+  return !isProcessAlive(pid);
+}
+
+/** opencode server 的 Basic auth 头（用户名固定为 opencode）。 */
+function basicAuth(password: string): string {
+  return `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+}
+
+/**
+ * loopback server 的 `/api/info` 探测（Basic auth）。健康检查与孤儿探测
+ * 共用同一请求形状，只有超时与失败处理不同。
+ */
+function probeServerInfo(
+  port: number,
+  password: string,
+  timeoutMs: number,
+): Promise<{ status: number; body: string }> {
+  return httpGetJson(`http://127.0.0.1:${port}/api/info`, basicAuth(password), timeoutMs);
 }
 
 /** Ask the OS for an ephemeral port. */

@@ -70,6 +70,11 @@ interface SessionMetaOptions {
   recomputeBusy?: boolean;
   /** 忙碌期轮询：失败静默，不弹错误横幅。 */
   silent?: boolean;
+  /**
+   * 忙碌期轮询的代次。应用结果前比对：轮询已停/已重启时，在飞的旧响应
+   * 属于上一段忙碌期，不得把 busy 置回 true 或重启计时器。
+   */
+  epoch?: number;
 }
 
 /**
@@ -228,6 +233,8 @@ export class ChatController implements vscode.Disposable {
   private busyMetaTimer: ReturnType<typeof setInterval> | undefined;
   /** 单飞：上一次轮询未落地时，下一拍直接跳过，不叠加请求。 */
   private busyMetaInFlight = false;
+  /** 轮询代次：启动/停止都自增，在飞响应按代次丢弃（工单 03 收尾）。 */
+  private busyMetaEpoch = 0;
   private permissionTimer: ReturnType<typeof setInterval> | undefined;
   /** Subagents running under the current turn (polled; the server has no events). */
   private subagents: SubagentJob[] = [];
@@ -1510,7 +1517,13 @@ export class ChatController implements vscode.Disposable {
       this.post({ kind: "error", message: errorMessage(error) });
       return;
     }
-    this.forgetSession(id);
+    if (id === this.sessionId) {
+      this.forgetSession(id);
+      return;
+    }
+    // 归档不是删除（spec）：后台会话的回合继续、队列保留。只忘掉列表侧
+    // 的驻留记忆——归档后的会话不再出现在历史菜单里。
+    this.sessionDismissed.drop(id);
   }
 
   /** 删除/归档后的拆除分流：当前会话清到空态，别的会话只丢它的驻留状态。 */
@@ -1929,10 +1942,13 @@ export class ChatController implements vscode.Disposable {
     if (this.busyMetaTimer) {
       return;
     }
+    this.busyMetaEpoch += 1;
     this.busyMetaTimer = setInterval(() => void this.pollSessionMeta(), 2_000);
   }
 
   private stopBusyMetaPolling(): void {
+    // 代次先动：即使定时器已经不存在，也要让在飞的旧响应作废。
+    this.busyMetaEpoch += 1;
     if (this.busyMetaTimer) {
       clearInterval(this.busyMetaTimer);
       this.busyMetaTimer = undefined;
@@ -1948,8 +1964,9 @@ export class ChatController implements vscode.Disposable {
       return;
     }
     this.busyMetaInFlight = true;
+    const epoch = this.busyMetaEpoch;
     try {
-      await this.refreshSessionMeta({ recomputeBusy: true, silent: true });
+      await this.refreshSessionMeta({ recomputeBusy: true, silent: true, epoch });
       if (!this.busy) {
         this.stopBusyMetaPolling();
       }
@@ -2523,6 +2540,11 @@ export class ChatController implements vscode.Disposable {
       // A late meta answer from the session the user just left would set the
       // new session's busy/title/model to the old one's values.
       if (sessionID !== this.sessionId) {
+        return;
+      }
+      // 忙碌期轮询已停/已重启：这段响应属于上一段忙碌期，整体丢弃——否则
+      // 刚结束的回合会被旧结果置回「在跑」，还会重启 2s 定时器。
+      if (options.epoch !== undefined && options.epoch !== this.busyMetaEpoch) {
         return;
       }
       this.title = result.data.title;
