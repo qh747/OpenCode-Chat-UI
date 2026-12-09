@@ -151,6 +151,8 @@ function host(options: {
     pollSessionCurrent: method<(id: string) => boolean>("pollSessionCurrent").bind(c),
     dropQueueState: method<(id: string | undefined) => void>("dropQueueState").bind(c),
     dropSessionState: method<(id: string | undefined) => void>("dropSessionState").bind(c),
+    forgetSession: method<(id: string) => void>("forgetSession").bind(c),
+    teardownCurrentSession: method<(id: string) => void>("teardownCurrentSession").bind(c),
     clearForms: method<() => void>("clearForms").bind(c),
     postSnapshot: () => {
       snapshots.push({

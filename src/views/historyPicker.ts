@@ -8,13 +8,14 @@ export interface HistoryActions {
   open(id: string): void;
   rename(id: string, currentTitle: string | undefined): void;
   remove(id: string): void;
+  archive(id: string): void;
   fork(id: string): void;
   exportSession(id: string): void;
 }
 
 /**
  * History picker replacing the old sessions tree view: date-grouped
- * QuickPick; per-item buttons cover rename / fork / export / delete.
+ * QuickPick; per-item buttons cover rename / fork / export / archive / delete.
  */
 export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActions): Promise<void> {
   const client = host.client();
@@ -56,6 +57,8 @@ export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActi
           { iconPath: new vscode.ThemeIcon("edit"), tooltip: "Rename" },
           { iconPath: new vscode.ThemeIcon("copy"), tooltip: "Fork" },
           { iconPath: new vscode.ThemeIcon("export"), tooltip: "Export as Markdown" },
+          // 归档同样走服务端事实；文案走 i18n，与 webview 历史行一致。
+          { iconPath: new vscode.ThemeIcon("archive"), tooltip: t("archiveTitle") },
           { iconPath: new vscode.ThemeIcon("trash"), tooltip: "Delete" },
         ],
       });
@@ -84,6 +87,8 @@ export async function showHistoryPicker(host: OpencodeHost, actions: HistoryActi
       actions.fork(sessionId);
     } else if (button.tooltip === "Export as Markdown") {
       actions.exportSession(sessionId);
+    } else if (button.tooltip === t("archiveTitle")) {
+      actions.archive(sessionId);
     } else if (button.tooltip === "Delete") {
       actions.remove(sessionId);
     }

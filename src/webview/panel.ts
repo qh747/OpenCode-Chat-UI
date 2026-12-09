@@ -401,6 +401,9 @@ export class ChatController implements vscode.Disposable {
       case "deleteSession":
         await this.deleteSessionById(web.id);
         break;
+      case "archiveSession":
+        await this.archiveSession(web.id);
+        break;
       case "forkSession":
         await this.forkSession(web.id);
         break;
@@ -1487,25 +1490,67 @@ export class ChatController implements vscode.Disposable {
     );
     if (confirm === t("deleteButton")) {
       await this.safeCall(() => this.client()?.deleteSession(id));
-      if (this.sessionId === id) {
-        // 删除即丢弃该会话的队列状态、驻留记忆与表单(spec Q10/Q19)。
-        this.dropSessionState(id);
-        this.dismissed.clear();
-        this.sessionId = undefined;
-        this.messages = [];
-        this.pending = [];
-        this.diffs = [];
-        this.turnCache = undefined;
-        this.busy = false;
-        this.stopBusyMetaPolling();
-        this.sessionDirectory = undefined;
-        this.worktree = undefined;
-        void this.context.workspaceState.update(this.storageKey(), undefined);
-        this.postSnapshot();
-      } else {
-        this.dropSessionState(id);
-      }
+      this.forgetSession(id);
     }
+  }
+
+  /**
+   * 归档会话（spec Track 2）：服务端已有的 `archived` 字段即事实，不新增
+   * 端点、不删 Transcript、不打断运行中的回合。归档当前会话时复用删除的
+   * 拆除语义，落点为尚未创建会话的空态；归档别的会话不动显示态。
+   */
+  async archiveSession(id: string): Promise<void> {
+    const client = this.client();
+    if (!client) {
+      return;
+    }
+    try {
+      await client.patchSession(id, { archived: true });
+    } catch (error) {
+      this.post({ kind: "error", message: errorMessage(error) });
+      return;
+    }
+    this.forgetSession(id);
+  }
+
+  /** 删除/归档后的拆除分流：当前会话清到空态，别的会话只丢它的驻留状态。 */
+  private forgetSession(id: string): void {
+    if (id === this.sessionId) {
+      this.teardownCurrentSession(id);
+    } else {
+      this.dropSessionState(id);
+    }
+  }
+
+  /**
+   * 当前会话从本窗口消失（删除或归档）后的公共拆除：消息、待答复、表单、
+   * 子代理、diff、回填历史、回合态与轮询全部清掉，并清工作区活动会话存储；
+   * 落点为尚未创建会话的空态，下一条消息才懒创建。
+   */
+  private teardownCurrentSession(id: string): void {
+    this.dropSessionState(id);
+    this.dismissed.clear();
+    this.sessionId = undefined;
+    this.messages = [];
+    this.resetStreams();
+    this.pending = [];
+    this.diffs = [];
+    this.turnCache = undefined;
+    this.turnFailed = false;
+    this.busy = false;
+    this.stopBusyMetaPolling();
+    this.sessionDirectory = undefined;
+    this.worktree = undefined;
+    this.clearSubagents();
+    this.cacheHitRate = undefined;
+    this.contextTokens = undefined;
+    this.revertMessageID = undefined;
+    this.title = undefined;
+    this.parentSessionID = undefined;
+    this.isSubagentSession = false;
+    this.stopPermissionPolling();
+    void this.context.workspaceState.update(this.storageKey(), undefined);
+    this.postSnapshot();
   }
 
   /** Fork (copy) a session and switch to the copy. */
@@ -1798,26 +1843,10 @@ export class ChatController implements vscode.Disposable {
         }
         break;
       case "session.deleted":
-        if (eventSession === this.sessionId) {
-          // 删除即丢弃该会话的队列状态、驻留记忆与表单(spec Q10/Q19)。
-          this.dropSessionState(eventSession);
-          this.sessionId = undefined;
-          this.messages = [];
-          this.resetStreams();
-          this.pending = [];
-          this.diffs = [];
-          this.turnCache = undefined;
-          this.dismissed.clear();
-          this.busy = false;
-          this.stopBusyMetaPolling();
-          this.sessionDirectory = undefined;
-          this.worktree = undefined;
-          this.clearSubagents();
-          this.cacheHitRate = undefined;
-          this.contextTokens = undefined;
-          this.revertMessageID = undefined;
-          void this.context.workspaceState.update(this.storageKey(), undefined);
-          this.postSnapshot();
+        // 删除即丢弃该会话的队列状态、驻留记忆与表单(spec Q10/Q19)；
+        // 与历史行删除共用同一套拆除分流。
+        if (eventSession && eventSession === this.sessionId) {
+          this.forgetSession(eventSession);
         } else if (eventSession) {
           this.dropSessionState(eventSession);
         }

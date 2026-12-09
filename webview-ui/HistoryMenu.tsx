@@ -114,6 +114,16 @@ export function HistoryMenu({ dispatch, groups, currentSessionId, onOpen, initia
             ↧
           </button>
           <button
+            className="history-action"
+            title={t("archiveTitle")}
+            onClick={() => {
+              dispatch({ kind: "archiveSession", id: session.id });
+              setOpen(false);
+            }}
+          >
+            🗄
+          </button>
+          <button
             className="history-action danger"
             title={t("deleteTitle")}
             onClick={() => {
