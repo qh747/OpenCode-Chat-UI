@@ -74,23 +74,17 @@ function controllerWith(
   messages: MessageInfo[] = [],
 ) {
   const posted: PostedDiff[] = [];
-  const errors: string[] = [];
+  const logs: string[] = [];
   const controller = {
     sessionId: sessionID as string | undefined,
     diffs: [] as FileDiffInfo[],
     diffRequest: 0,
     posted,
-    errors,
+    logs,
     isSubagentSession: false,
     client: () => client,
     turnMessages: async () => messages,
-    // 真 safeCall：过期错误的抑制逻辑本身在测（第二个参数是 stale 判定）。
-    safeCall: proto.safeCall,
-    post: (message: { kind: string; message?: string }) => {
-      if (message.kind === "error" && message.message) {
-        errors.push(message.message);
-      }
-    },
+    host: { log: (line: string) => logs.push(line) },
     pollStale: proto.pollStale,
     pollSessionCurrent: proto.pollSessionCurrent,
     // refreshDiffs 对 added 行逐个 await；真实控制器查盘，测试默认在盘上。
@@ -364,9 +358,9 @@ describe("diff refresh scoping", () => {
     );
   });
 
-  // 归档/删除当前会话时，归档提交后服务端会拒绝该会话的 diff 查询（实测
-  // 500）。归档前已发出的在途轮询醒来时会话已经拆除，它的错误属于旧请求，
-  // 不得弹成用户可见横幅；当前轮询的错误仍要照常上报。
+  // 归档/删除当前会话时，在途的 diff 轮询醒来时会话已经拆除，它的错误属于
+  // 旧请求，既不上报也不记日志；当前轮询的失败只记输出通道（服务端的
+  // "fatal: bad object" 无法通过重试恢复，弹横幅只会每轮刷屏）。
   test("a diff error that lands after the session was torn down stays silent", async () => {
     const pending = deferred<{ data: FileDiffInfo[] }>();
     const controller = controllerWith(
@@ -387,10 +381,11 @@ describe("diff refresh scoping", () => {
     );
     await request;
 
-    assert.deepEqual(controller.errors, [], "拆除后的迟到错误不得弹给用户");
+    assert.deepEqual(controller.logs, [], "拆除后的迟到错误连日志都不留");
+    assert.deepEqual(controller.posted, []);
   });
 
-  test("a diff error for the current poll still surfaces", async () => {
+  test("a diff error for the current poll is logged, not shown as a chat error", async () => {
     const pending = deferred<{ data: FileDiffInfo[] }>();
     const controller = controllerWith(
       "ses_a",
@@ -400,10 +395,12 @@ describe("diff refresh scoping", () => {
 
     const request = run(controller);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    pending.reject(new Error("boom"));
+    pending.reject(new Error("Snapshot.Error: fatal: bad object ff311cdd"));
     await request;
 
-    assert.deepEqual(controller.errors, ["boom"]);
+    assert.equal(controller.logs.length, 1);
+    assert.match(controller.logs[0] ?? "", /bad object ff311cdd/);
+    assert.deepEqual(controller.posted, [], "diff 失败不得进入聊天错误横幅");
   });
 
   // 工票01（opencode-sidebar）：子代理视图不显示改动列表——连数据也不拉。
