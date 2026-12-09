@@ -1,6 +1,6 @@
 # ADR-0009: Busy is a timestamp comparison, busy > idle
 
-- Status: accepted
+- Status: superseded by ADR-0017
 - Date: 2026-11-18
 
 ## Context
