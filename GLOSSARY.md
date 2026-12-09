@@ -22,6 +22,9 @@ A rendered diagram shown over the whole panel, larger than its chat frame: opene
 **Session**
 One conversation thread with the agent, scoped to a project directory. Identified by a server-assigned ID; has a title, cost, token usage and timestamps. Created lazily on first message or explicitly via "New Session".
 
+**Archived session**
+A session the user has put away without deleting it: archiving is a server-side fact about the session, not a filter one client keeps for itself. An archived session is absent from every client's default lists — the other surfaces that read the same server stop showing it too — while its transcript and data stay on the server, and archiving never interrupts a turn that is already running. Distinct from deleting, which removes the session, and from hiding it locally, which other clients would not see.
+
 **Agent**
 A server-side persona that determines what the model may do — `build` (full tool access), `plan` (read-only), `ask`, plus user-defined agents from opencode config. Selection is per-session and enforced server-side; the extension only switches and displays it.
 
@@ -65,7 +68,7 @@ The session a session was spawned from, identified by the server's `parentID`. A
 The display mode while a session with a parent is on screen: the header's decorative logo gives way to the back button, the composer and the queued-message strip stay hidden, and the diff list and the subagent strip are never rendered — not even when their data exists. The view is a watch window for that session's transcript alone; session-bound state still belongs to its owning session and is back on screen the moment a root session is. Distinct from the root view, which keeps all three strips.
 
 **Row status**
-A history row's status is the status of the session on that row alone: blocked (yellow, waiting on the user), working (green), failed (red), idle (uncolored). Subagent sessions never appear in the history menu, and their states never paint a root row — a delegating session reads uncolored while its subagent works. Delegation activity lives in the chat's subagent strip instead. Pinned by ADR-0016, which supersedes the aggregated rule of ADR-0010.
+A history row's status is the status of the session on that row alone: blocked (yellow, waiting on the user), working (green), failed (red), idle (uncolored). Working means the server reports the session as executing in its own process right now; a durable timestamp left behind by a finished turn never makes a row working, however recent that turn was. Blocked wins over working, and a finished turn's outcome (failed or interrupted) colors the row only while no turn is active. Subagent sessions never appear in the history menu, and their states never paint a root row — a delegating session reads uncolored while its subagent works. Delegation activity lives in the chat's subagent strip instead. Pinned by ADR-0016, which supersedes the aggregated rule of ADR-0010, and by ADR-0017, which supersedes ADR-0009's timestamp comparison.
 
 **History order**
 The rule that the session lists — the webview history menu and the session picker — rank sessions by creation time: newest-created first, date buckets keyed on creation, and the row's time column reading the creation time so order and time agree. A session keeps its row position forever; activity changes neither the place nor the bucket, and a new session appears at the top and stays there. Distinct from the server's listing order, which ranks by latest activity.
