@@ -4,6 +4,7 @@ import { OpencodeClient } from "./opencode/client";
 import { OpencodeEventStream, type EventStreamState } from "./opencode/events";
 import type { AgentInfo, CommandInfo, ModelInfo, ModelRef, OEvent, SkillInfo } from "./opencode/types";
 import { ServerManager, type ActiveServer, type ServerState } from "./server/manager";
+import { createRegistrationStore } from "./server/orphans";
 import type { Catalog } from "./webview/protocol";
 
 export interface HostOptions {
@@ -63,6 +64,15 @@ export class OpencodeHost {
       directory: this.options.folder.uri.fsPath,
       settings: this.readSettings(),
       logger: (line) => this.options.output.appendLine(line.trimEnd()),
+      // 孤儿登记按工作区隔离：登记字段进 globalState（跨窗口共享），
+      // 密码只进 SecretStorage（工单 02）。
+      orphanRegistry: {
+        store: createRegistrationStore(
+          this.options.context.globalState,
+          this.options.context.secrets,
+          this.folderPath,
+        ),
+      },
       onState: (state, detail) => {
         if (state === "error" && detail) {
           this.lastErrorDetail = detail;

@@ -2,6 +2,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import * as net from "node:net";
+import {
+  isProcessAlive,
+  sweepOrphanServers,
+  type RegistrationStore,
+  type ServerRegistration,
+} from "./orphans";
 import { resolveBinary } from "./resolve";
 
 export type ServerState = "stopped" | "starting" | "connected" | "error";
@@ -32,6 +38,29 @@ export interface ServerManagerOptions {
    * 既有 SIGTERM→SIGKILL 信号路径。未注入时 Windows 用 taskkill。
    */
   terminateTree?: (pid: number) => Promise<boolean>;
+  /**
+   * 孤儿登记与清理接缝（工单 02）。未注入时不做登记也不清扫（外部 server
+   * 本来也不参与）。生产环境由 host 传入 Memento + SecretStorage 实现。
+   */
+  orphanRegistry?: OrphanRegistryOptions;
+}
+
+/** 孤儿登记表的注入面：登记读写、探测、owner 探活、按 pid 终止进程树。 */
+export interface OrphanRegistryOptions {
+  store: RegistrationStore;
+  /** 探测端口上是否仍有带登记密码应答的 opencode server。 */
+  probe?: (port: number, password: string) => Promise<boolean>;
+  /** ownerPid 是否仍活着；缺省用 process.kill(pid, 0)。 */
+  isOwnerAlive?: (pid: number) => boolean;
+  /**
+   * 按 pid 终止整棵进程树；缺省复用 terminateTree，非 Windows 退化为信号。
+   * 返回 false 表示未能确认结束，登记保留给下次 sweep。
+   */
+  terminatePid?: (pid: number) => Promise<boolean>;
+  /** 单条探测超时（毫秒）。 */
+  probeTimeoutMs?: number;
+  /** 整轮清扫总超时（毫秒）。 */
+  sweepTimeoutMs?: number;
 }
 
 const LOG_RING_LIMIT = 200;
@@ -66,6 +95,8 @@ class FatalStartError extends Error {}
 export class ServerManager {
   private child: ChildProcess | undefined;
   private server: ActiveServer | undefined;
+  /** 本窗口自管 server 的登记；dispose 正常终止后注销。 */
+  private registration: ServerRegistration | undefined;
   private disposed = false;
   private readonly logRing: string[] = [];
   private state: ServerState = "stopped";
@@ -156,6 +187,8 @@ export class ServerManager {
   }
 
   private async spawnInternal(): Promise<ActiveServer> {
+    // 先清扫上次激活遗留的孤儿，再 spawn（外部 server 不会走到这里）。
+    await this.sweepOrphans();
     const resolved = await resolveBinary(this.options.settings.path, (line) => this.log(line));
     if (!resolved) {
       const detail =
@@ -224,6 +257,7 @@ export class ServerManager {
       }
       if (started) {
         this.server = { url: `http://127.0.0.1:${port}`, password, version: started, owned: true };
+        await this.registerOwnServer(port, password);
         this.setState("connected");
         return this.server;
       }
@@ -324,29 +358,138 @@ export class ServerManager {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.server = undefined;
-    await this.killChild();
+    const terminated = await this.killChild();
+    await this.releaseRegistration(terminated);
     this.setState("stopped");
   }
 
-  private async killChild(): Promise<void> {
+  /**
+   * 清扫上次激活遗留的孤儿 server（工单 02）：不可达丢弃；另一个窗口的
+   * server 保留；owner 已死的可达孤儿终止整棵进程树后丢弃。失败不阻断启动。
+   */
+  private async sweepOrphans(): Promise<void> {
+    const options = this.options.orphanRegistry;
+    if (!options) {
+      return;
+    }
+    try {
+      const report = await sweepOrphanServers(
+        options.store,
+        {
+          probe: options.probe ?? ((port, password) => this.probeRegisteredServer(port, password)),
+          isOwnerAlive: options.isOwnerAlive ?? isProcessAlive,
+          terminate: options.terminatePid ?? this.orphanTerminator(),
+        },
+        { probeTimeoutMs: options.probeTimeoutMs, totalTimeoutMs: options.sweepTimeoutMs },
+        (line) => this.log(line),
+      );
+      if (report.dropped + report.terminated + report.kept > 0) {
+        this.log(
+          `orphan sweep: terminated ${report.terminated}, dropped ${report.dropped}, kept ${report.kept}`,
+        );
+      }
+    } catch (error) {
+      this.log(`orphan sweep failed: ${message(error)}`);
+    }
+  }
+
+  /** 探测登记过的 server；密码来自密码存储，缺密码时按不可达处理。 */
+  private async probeRegisteredServer(port: number, password: string): Promise<boolean> {
+    const timeoutMs = this.options.orphanRegistry?.probeTimeoutMs ?? 500;
+    const auth = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+    try {
+      const result = await httpGetJson(`http://127.0.0.1:${port}/api/info`, auth, timeoutMs);
+      return result.status === 200;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 清扫用的按 pid 终止：优先复用 01 的进程树机制，非 Windows 退化为信号。 */
+  private orphanTerminator(): (pid: number) => Promise<boolean> {
+    const tree = this.options.terminateTree
+      ?? (process.platform === "win32" ? terminateProcessTree : undefined);
+    if (tree) {
+      return tree;
+    }
+    return async (pid) => {
+      try {
+        process.kill(pid, "SIGTERM");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+  }
+
+  /** spawn 成功后登记自管 server；登记失败只记日志，不影响已可用的 server。 */
+  private async registerOwnServer(port: number, password: string): Promise<void> {
+    const store = this.options.orphanRegistry?.store;
+    const pid = this.child?.pid;
+    if (!store || pid === undefined) {
+      return;
+    }
+    const entry: ServerRegistration = { pid, port, ownerPid: process.pid };
+    try {
+      await store.add(entry, password);
+      this.registration = entry;
+      this.log(`registered owned server pid ${pid} on port ${port}`);
+    } catch (error) {
+      this.log(`failed to register owned server pid ${pid}: ${message(error)}`);
+    }
+  }
+
+  /**
+   * 注销本窗口的登记。只有确认进程已结束时才清；终止失败（或无法确认整棵
+   * 进程树已死）时保留记录与密码，交给下次激活的 sweep 清理。
+   */
+  private async releaseRegistration(terminated: boolean): Promise<void> {
+    const entry = this.registration;
+    const store = this.options.orphanRegistry?.store;
+    this.registration = undefined;
+    if (!entry || !store) {
+      return;
+    }
+    if (!terminated) {
+      this.log(
+        `server pid ${entry.pid} termination unconfirmed; keeping orphan registration for next sweep`,
+      );
+      return;
+    }
+    try {
+      await store.remove(entry.pid);
+      this.log(`cleared orphan registration for pid ${entry.pid}`);
+    } catch (error) {
+      this.log(`failed to clear orphan registration for pid ${entry.pid}: ${message(error)}`);
+    }
+  }
+
+  /**
+   * 终止自管进程；返回 false 表示没能确认整棵进程树结束（调用方需保留登记）。
+   * 注入实现抛错时仍走信号兜底，但结果按"未确认"处理。
+   */
+  private async killChild(): Promise<boolean> {
     const child = this.child;
     this.child = undefined;
     if (!child || child.exitCode !== null || child.signalCode !== null) {
-      return;
+      return true;
     }
+    let confirmed = true;
     const terminate =
       this.options.terminateTree ?? (process.platform === "win32" ? terminateProcessTree : undefined);
     if (terminate && child.pid !== undefined) {
       try {
         if (await terminate(child.pid)) {
           await waitForExit(child, 3_000);
-          return;
+          return true;
         }
       } catch {
-        // 注入实现失败：退回既有信号路径
+        // 注入实现失败：退回既有信号路径，但结果按"未确认"处理
+        confirmed = false;
       }
     }
     await signalTerminate(child);
+    return confirmed;
   }
 }
 
