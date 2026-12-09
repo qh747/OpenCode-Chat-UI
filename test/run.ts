@@ -29,6 +29,7 @@ import "./diff-disk-truth.test";
 import "./diff-send-memory.test";
 import "./revert-file.test";
 import "./session-meta.test";
+import "./busy-activity.test";
 import "./session-switch.test";
 import "./session-diff.test";
 import "./session-queues.test";

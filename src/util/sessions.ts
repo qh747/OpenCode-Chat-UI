@@ -19,21 +19,35 @@ export interface SessionRunInfo {
  */
 export function deriveSessionStatus(
   session: SessionRunInfo,
-  activeIDs: ReadonlySet<string>,
+  activeIDs: ReadonlySet<string> | null,
   blockedIDs: ReadonlySet<string>,
 ): SessionRunStatus {
   if (blockedIDs.has(session.id)) {
     return "blocked";
   }
-  const busy = session.time.busy ?? 0;
-  const idle = session.time.idle ?? 0;
-  if (activeIDs.has(session.id) || busy > idle) {
+  if (isSessionBusy(session, activeIDs)) {
     return "working";
   }
   if (session.outcome === "failed" || session.outcome === "interrupted") {
     return "failed";
   }
   return "idle";
+}
+
+/**
+ * 会话是否在跑的唯一谓词（工单 03 / ADR-0017）：服务端进程内活跃表优先。
+ * `null` 表示端点不可用（报错 / 缺失），才回退 durable 时间戳比较——
+ * `time.busy`/`time.idle` 是持久 epoch 时间戳，旧进程留下的 busy 比 idle
+ * 新是 reload 卡死的根因。空表是「可用且无人执行」的事实，不得回退。
+ */
+export function isSessionBusy(
+  session: Pick<SessionRunInfo, "id" | "time">,
+  activeIDs: ReadonlySet<string> | null,
+): boolean {
+  if (activeIDs !== null) {
+    return activeIDs.has(session.id);
+  }
+  return (session.time.busy ?? 0) > (session.time.idle ?? 0);
 }
 
 /**

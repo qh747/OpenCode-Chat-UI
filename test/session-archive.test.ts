@@ -170,6 +170,7 @@ function host(options: {
     clearSubagents: method<() => void>("clearSubagents").bind(c),
     stopSubagentPolling: method<() => void>("stopSubagentPolling").bind(c),
     stopPermissionPolling: method<() => void>("stopPermissionPolling").bind(c),
+    stopBusyMetaPolling: method<() => void>("stopBusyMetaPolling").bind(c),
     forgetSession: method<(id: string) => void>("forgetSession").bind(c),
     teardownCurrentSession: method<(id: string) => void>("teardownCurrentSession").bind(c),
     postSnapshot: () => {

@@ -76,6 +76,7 @@ function switchController(from: string, diffs: FileDiffInfo[]) {
     postSnapshot: () => {},
     fullResync: async () => {},
     drainSwitchedQueue: () => {},
+    stopBusyMetaPolling: () => {},
   };
   return controller;
 }
@@ -111,6 +112,7 @@ function deleteController(current: string) {
     storageKey: () => "test-key",
     postSnapshot: () => {},
     context: { workspaceState: { update: async () => {} } },
+    stopBusyMetaPolling: () => {},
   };
   return controller;
 }
@@ -141,6 +143,7 @@ function eventController(current: string) {
     storageKey: () => "test-key",
     postSnapshot: () => {},
     context: { workspaceState: { update: async () => {} } },
+    stopBusyMetaPolling: () => {},
   };
   return controller;
 }

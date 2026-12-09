@@ -116,6 +116,8 @@ function turnEndController(displayed: string | undefined, busy = false) {
     startSubagentPolling() {
       polls.push("subagent");
     },
+    startBusyMetaPolling() {},
+    stopBusyMetaPolling() {},
     scheduleMessagesRefresh: () => {},
     scheduleSessionMetaRefresh: () => {},
     refreshDiffs: async () => {},

@@ -286,6 +286,7 @@ describe("switching sessions resets the branch context", () => {
       pendingAgent: undefined,
       pendingModel: undefined,
       busy: true,
+      stopBusyMetaPolling: () => {},
       get queue(): QueuedMessage[] {
         return controller.sessionQueues.state(controller.sessionId as string).items;
       },
