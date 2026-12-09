@@ -37,6 +37,14 @@ const ENTRY_PREFIX = "opencode.orphanServer:";
 /** 密码存储里的键前缀。 */
 const SECRET_PREFIX = "opencode.orphanServerPassword:";
 
+/**
+ * 工作区钥匙归一：Windows 文件系统大小写不敏感，同一文件夹的不同拼写必须
+ * 落到同一条登记，否则另一个窗口崩溃留下的孤儿永远等不到清理。
+ */
+export function normalizeWorkspaceKey(workspaceKey: string): string {
+  return process.platform === "win32" ? workspaceKey.toLowerCase() : workspaceKey;
+}
+
 /** 与 vscode.Memento 的行为面一致（结构类型，避免本模块依赖 vscode）。 */
 export interface MementoLike {
   get<T>(key: string, defaultValue: T): T;
@@ -60,9 +68,10 @@ export function createRegistrationStore(
   secrets: SecretStorageLike,
   workspaceKey: string,
 ): RegistrationStore {
-  const entryKey = (pid: number) => `${ENTRY_PREFIX}${workspaceKey}:${pid}`;
-  const secretKey = (pid: number) => `${SECRET_PREFIX}${workspaceKey}:${pid}`;
-  const prefix = `${ENTRY_PREFIX}${workspaceKey}:`;
+  const key = normalizeWorkspaceKey(workspaceKey);
+  const entryKey = (pid: number) => `${ENTRY_PREFIX}${key}:${pid}`;
+  const secretKey = (pid: number) => `${SECRET_PREFIX}${key}:${pid}`;
+  const prefix = `${ENTRY_PREFIX}${key}:`;
 
   return {
     async list() {
@@ -99,10 +108,16 @@ function isRegistration(value: unknown): value is ServerRegistration {
   );
 }
 
+/**
+ * 探测结论。只有 `unreachable`（端口明确拒连）才能安全丢弃登记；
+ * `unknown`（超时、鉴权失败、预算被压缩）必须保留给下次 sweep。
+ */
+export type ProbeOutcome = "reachable" | "unreachable" | "unknown";
+
 /** 清扫时用到的外部能力；生产环境接真实探测/进程查询/进程树终止。 */
 export interface OrphanSweepSeams {
   /** 端口上是否有仍能应答的 opencode server（带登记密码鉴权）。 */
-  probe(port: number, password: string): Promise<boolean>;
+  probe(port: number, password: string): Promise<ProbeOutcome>;
   /** ownerPid（拉起 server 的扩展宿主）是否仍活着。 */
   isOwnerAlive(pid: number): boolean;
   /** 终止整棵进程树；返回 false 表示未能确认结束。 */
@@ -116,11 +131,11 @@ export interface OrphanSweepLimits {
 }
 
 export interface OrphanSweepReport {
-  /** 不可达（或探测超时）而丢弃的登记数。 */
+  /** 明确不可达而丢弃的登记数。 */
   dropped: number;
   /** owner 已死、终止后丢弃的登记数。 */
   terminated: number;
-  /** 保留的登记数（另一个窗口的 server / 终止失败 / 预算耗尽）。 */
+  /** 保留的登记数（另一个窗口的 server / 无法确认 / 终止失败 / 预算耗尽）。 */
   kept: number;
 }
 
@@ -129,10 +144,10 @@ const DEFAULT_TOTAL_TIMEOUT_MS = 2_000;
 
 /**
  * 逐条探测旧登记：
- * - 不可达 → 丢弃记录并清密码（进程已不在，pid 可能已被系统复用，不能拿来杀）；
+ * - 明确不可达（端口拒连）→ 丢弃记录并清密码；
  * - 可达且 owner 仍活着 → 另一个窗口的 server，保留；
  * - 可达且 owner 已死 → 终止整棵进程树并丢弃；
- * - 终止失败或探测预算耗尽 → 保留，交给下次 sweep。
+ * - 无法确认（超时/鉴权失败/预算不足）、终止失败或预算耗尽 → 保留，交给下次 sweep。
  *
  * 任何一步异常都不阻断启动：清扫是尽力而为。
  */
@@ -164,8 +179,15 @@ export async function sweepOrphanServers(
     }
     const password = (await safePassword(store, entry.pid)) ?? "";
     const budget = Math.min(probeTimeoutMs, remaining);
-    const reachable = await withTimeout(seams.probe(entry.port, password), budget);
-    if (!reachable) {
+    const outcome = await withTimeout(seams.probe(entry.port, password), budget);
+    if (outcome === "unknown") {
+      report.kept += 1;
+      log(
+        `orphan registration for pid ${entry.pid} (port ${entry.port}) could not be verified; kept`,
+      );
+      continue;
+    }
+    if (outcome === "unreachable") {
       await safeRemove(store, entry.pid, log);
       report.dropped += 1;
       log(`orphan registration for pid ${entry.pid} (port ${entry.port}) is unreachable; dropped`);
@@ -230,18 +252,18 @@ async function safeRemove(
   }
 }
 
-/** 探测超时视为"不可达"：超时后不再等待，本轮回合直接下判断。 */
-async function withTimeout(probe: Promise<boolean>, timeoutMs: number): Promise<boolean> {
+/** 探测超时或异常只能给出“无法确认”，不能当作不可达。 */
+async function withTimeout(probe: Promise<ProbeOutcome>, timeoutMs: number): Promise<ProbeOutcome> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       probe,
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
+      new Promise<ProbeOutcome>((resolve) => {
+        timer = setTimeout(() => resolve("unknown"), timeoutMs);
       }),
     ]);
   } catch {
-    return false;
+    return "unknown";
   } finally {
     if (timer) {
       clearTimeout(timer);

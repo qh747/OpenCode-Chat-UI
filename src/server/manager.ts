@@ -6,6 +6,7 @@ import {
   isProcessAlive,
   sweepOrphanServers,
   type OrphanSweepSeams,
+  type ProbeOutcome,
   type RegistrationStore,
   type ServerRegistration,
 } from "./orphans";
@@ -399,13 +400,22 @@ export class ServerManager {
     }
   }
 
-  /** 探测登记过的 server；密码来自密码存储，缺密码时按不可达处理。 */
-  private async probeRegisteredServer(port: number, password: string): Promise<boolean> {
+  /**
+   * 探测登记过的 server。只有端口明确拒连才算不可达；超时、鉴权失败
+   * （密码缺失/不匹配）都无法确认身份，必须返回 unknown 让登记留到下次。
+   */
+  private async probeRegisteredServer(port: number, password: string): Promise<ProbeOutcome> {
     const timeoutMs = this.options.orphanRegistry?.probeTimeoutMs ?? 500;
     try {
-      return (await probeServerInfo(port, password, timeoutMs)).status === 200;
-    } catch {
-      return false;
+      const { status } = await probeServerInfo(port, password, timeoutMs);
+      if (status === 200) {
+        return "reachable";
+      }
+      // 401/403：server 还在，但密码缺失或不匹配，不能当成“端口上没人”。
+      return status === 401 || status === 403 ? "unknown" : "unreachable";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ECONNREFUSED" || code === "EHOSTUNREACH" ? "unreachable" : "unknown";
     }
   }
 
