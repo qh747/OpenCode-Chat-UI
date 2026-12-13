@@ -53,6 +53,19 @@ function commandsWin(
   return !(mentionActive && mention !== undefined && slash.atIndex > mention.atIndex);
 }
 
+/** `@` 行里展示的路径：工作区内显示相对路径（统一正斜杠），工作区外回退
+ *  绝对路径。大小写按 Windows 习惯折叠，路径本身保留原样。 */
+function mentionDisplayPath(path: string, workspacePath?: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const root = workspacePath?.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!root) {
+    return normalized;
+  }
+  return normalized.toLowerCase().startsWith(`${root.toLowerCase()}/`)
+    ? normalized.slice(root.length + 1)
+    : normalized;
+}
+
 interface ComposerProps {
   dispatch: Dispatch;
   busy: boolean;
@@ -71,6 +84,8 @@ interface ComposerProps {
   skills: SkillInfo[];
   /** Open editor tabs and their live selections. */
   editors: EditorFile[];
+  /** Workspace root; `@` rows show paths relative to it. */
+  workspacePath?: string;
   /** Attachment previews answered by the host, keyed by requestId. */
   previews: Record<string, AttachmentPreview>;
   onRunCommand: (command: string, args: string) => void;
@@ -119,6 +134,7 @@ export function Composer({
   commands,
   skills,
   editors,
+  workspacePath,
   previews,
   onRunCommand,
   onAbort,
@@ -215,9 +231,9 @@ export function Composer({
         name: editor.name,
         path: editor.path,
         range: editor.selected,
-        description: t("mentionSelectedHint", {
+        description: `${t("mentionSelectedHint", {
           range: `L${editor.selected?.start}-${editor.selected?.end}`,
-        }),
+        })} · ${mentionDisplayPath(editor.path, workspacePath)}`,
       }));
     // Open but unselected files are suggestions, never citable ranges.
     const open: MentionRow[] = editors
@@ -227,7 +243,7 @@ export function Composer({
         key: `open-${editor.path}`,
         name: editor.name,
         path: editor.path,
-        description: t("mentionGroupOpen"),
+        description: `${t("mentionGroupOpen")} · ${mentionDisplayPath(editor.path, workspacePath)}`,
       }));
     const other: MentionRow[] = mergeMentions(
       fileResults[mentionRequestId.current] ?? [],
@@ -236,11 +252,11 @@ export function Composer({
       group: "other" as const,
       key: option.value,
       name: option.label,
-      description: option.description,
+      description: mentionDisplayPath(option.value, workspacePath),
       option,
     }));
     return [...selected, ...open, ...other];
-  }, [mentionOpen, mentionQuery, editors, fileResults]);
+  }, [mentionOpen, mentionQuery, editors, fileResults, workspacePath]);
 
   useEffect(() => {
     handleRef?.({
@@ -503,14 +519,11 @@ export function Composer({
   };
 
   const openChip = (chip: Chip) => {
-    if (chip.kind === "image") {
-      previewChip(chip);
-      return;
-    }
     if (chip.kind === "url") {
       dispatch({ kind: "openUrl", url: chip.path });
       return;
     }
+    // 图片没有可打开的落点（单击走预览），这里只承载文件与选区。
     dispatch({
       kind: "openFile",
       path: chip.path,
@@ -681,7 +694,8 @@ export function Composer({
     if (chip.kind === "url") {
       return t("chipHintUrl");
     }
-    return t("chipHintFile", { range });
+    // 完整路径放第一行：chip 上只显示文件名，同名文件靠悬浮分辨。
+    return `${chip.path}\n${t("chipHintFile", { range })}`;
   };
 
   const previewData = preview?.requestId ? previews[preview.requestId] : undefined;
@@ -742,7 +756,10 @@ export function Composer({
                 className="token"
                 title={chipHint(chip)}
                 onClick={(event) => {
-                  if (event.ctrlKey || event.metaKey) {
+                  if (chip.kind === "file" || chip.kind === "selection") {
+                    openChip(chip);
+                  } else if (chip.kind === "url" && (event.ctrlKey || event.metaKey)) {
+                    // URL 保持旧语义：单击看链接说明，Ctrl/Cmd+单击开浏览器。
                     openChip(chip);
                   } else {
                     previewChip(chip);
@@ -896,6 +913,7 @@ export function Composer({
                     className={`mention-item${active?.kind === "mentions" && active.index === index ? " active" : ""}${
                       row.group === "open" ? " dim" : ""
                     }`}
+                    title={row.path ?? row.option?.value}
                     onClick={() => acceptMention(row)}
                   >
                     <span className={`type t-${row.group === "selected" ? "selection" : "file"}`}>

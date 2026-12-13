@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.31
+
+- Files attached with `@` in the composer are navigable. Hovering an attachment chip now shows the file's full path, and clicking opens it in the editor (a selection attachment jumps to its line range) instead of opening the panel preview; images and links keep their own click behavior. If an editor tab already shows that file, focus switches to that tab and its group rather than opening the file a second time. `@` picker rows now append the workspace-relative path after each file name, with the full path in the row tooltip. (Spec: `.scratch/composer-file-open/spec.md`.)
+
 ## 0.4.30
 
 - Reload Window no longer leaves a session stuck mid-turn. "Is this session running" now comes from the server's in-process active table; the durable `busy > idle` timestamps are only a fallback when that endpoint is missing. A stale timestamp left by a dead server no longer pins the stop button, the blinking dots, the queue or Send now, and the panel returns to idle with the partial reply kept in the transcript. History rows follow the same rule (blocked first, working only from the active table), and while busy the panel quietly re-reads session metadata every 2 seconds, single-flight, stopping at turn end; that refresh only updates token and cost readings and never recomputes busy. (Spec: `.scratch/reload-stuck-and-archive/spec.md`; ADR-0017 supersedes ADR-0009.)

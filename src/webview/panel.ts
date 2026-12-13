@@ -1146,7 +1146,12 @@ export class ChatController implements vscode.Disposable {
   /** Open a file (optionally revealing a line range) in the editor. */
   private async openFile(file: string, start?: number, end?: number): Promise<void> {
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const editor = await vscode.window.showTextDocument(document, { preview: true });
+    // 已打开的标签优先：焦点切到它所在分组，而不是再开一个同文件标签。
+    const open = this.findOpenTab(file);
+    const editor = await vscode.window.showTextDocument(
+      document,
+      open ? { viewColumn: open.viewColumn, preview: open.isPreview } : { preview: true },
+    );
     if (start === undefined) {
       return;
     }
@@ -1155,6 +1160,25 @@ export class ChatController implements vscode.Disposable {
     const range = new vscode.Range(first - 1, 0, last - 1, document.lineAt(last - 1).text.length);
     editor.selection = new vscode.Selection(range.start, range.end);
     editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+  }
+
+  /** 同文件的文本标签（当前分组优先）；自定义编辑器/笔记本不算“文本已打开”。 */
+  private findOpenTab(
+    file: string,
+  ): { viewColumn: vscode.ViewColumn; isPreview: boolean } | undefined {
+    const tabGroups = vscode.window.tabGroups;
+    const active = tabGroups.activeTabGroup;
+    const ordered = active
+      ? [active, ...tabGroups.all.filter((group) => group !== active)]
+      : tabGroups.all;
+    for (const group of ordered) {
+      for (const tab of group.tabs) {
+        if (tab.input instanceof vscode.TabInputText && samePath(tab.input.uri.fsPath, file)) {
+          return { viewColumn: group.viewColumn, isPreview: tab.isPreview };
+        }
+      }
+    }
+    return undefined;
   }
 
   /**

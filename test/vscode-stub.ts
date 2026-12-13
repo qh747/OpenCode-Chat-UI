@@ -126,6 +126,10 @@ export const workspace = {
       },
     };
   },
+  /** openFile 打开文档的最小替身：文档只需要带 uri。 */
+  async openTextDocument(uri: { fsPath: string; path?: string }) {
+    return { uri };
+  },
 };
 
 /** 与 vscode.Uri.file / joinPath 行为一致的最小实现（仅 fsPath/path 字段）。 */
@@ -142,6 +146,49 @@ export const Uri = {
 /** 与 vscode.env 行为一致的最小实现。 */
 export const env = { language: "en" };
 
+// --- 编辑器标签面：openFile「已打开就切过去」的单测使用 ------------------
+
+/** 与 vscode.TabInputText 行为一致的最小替身（instanceof 判别用）。 */
+export class TabInputText {
+  constructor(readonly uri: { fsPath: string; path?: string }) {}
+}
+
+/** 与 vscode.TabInputCustom 同名的最小替身：findOpenTab 应忽略的非文本标签。 */
+export class TabInputCustom {
+  constructor(readonly uri: { fsPath: string; path?: string }) {}
+}
+
+/** 与 vscode.TabInputNotebook 同名的最小替身：让 tabFilePath 的判别分支保持可求值。 */
+export class TabInputNotebook {
+  constructor(readonly uri: { fsPath: string; path?: string }) {}
+}
+
+export interface StubTab {
+  input: unknown;
+  isPreview: boolean;
+}
+
+export interface StubTabGroup {
+  viewColumn: number;
+  tabs: StubTab[];
+}
+
+/** 测试自行往 all 里 push 分组、标签，并指定当前分组。 */
+export const editorGroups: { all: StubTabGroup[]; active: StubTabGroup | undefined } = {
+  all: [],
+  active: undefined,
+};
+
+/** showTextDocument 的调用记录：document 原样保存，options 供断言。 */
+export const shownDocuments: Array<{ document: unknown; options: unknown }> = [];
+
+/** 每个测试自行清空编辑器标签注入面与调用记录。 */
+export function resetEditors(): void {
+  editorGroups.all.length = 0;
+  editorGroups.active = undefined;
+  shownDocuments.length = 0;
+}
+
 /** 与 vscode.window 行为一致的最小实现（只覆盖测试用到的 API）。 */
 export const window = {
   createOutputChannel(_name: string) {
@@ -149,6 +196,23 @@ export const window = {
       appendLine(_line: string): void {},
       show(_preserveFocus?: boolean): void {},
       dispose(): void {},
+    };
+  },
+  /** 与 vscode.window.tabGroups 形状一致：activeTabGroup 回退到第一个分组。 */
+  get tabGroups() {
+    return {
+      all: editorGroups.all,
+      get activeTabGroup(): StubTabGroup | undefined {
+        return editorGroups.active ?? editorGroups.all[0];
+      },
+    };
+  },
+  /** 记录调用并回一个够 openFile 后续使用的编辑器替身。 */
+  async showTextDocument(document: unknown, options?: unknown) {
+    shownDocuments.push({ document, options });
+    return {
+      selection: undefined,
+      revealRange(): void {},
     };
   },
   /** showWarningMessage 的注入答复（undefined 即用户取消）。 */

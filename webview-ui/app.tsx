@@ -589,6 +589,7 @@ export function App({ state, send, composerHandleRef }: Props) {
         commands={state.catalog.commands}
         skills={state.catalog.skills}
         editors={state.editors}
+        workspacePath={state.workspacePath}
         previews={state.previews}
         onRunCommand={(command, args) => send({ kind: "runCommand", command, arguments: args })}
         onAbort={() => send({ kind: "abort" })}
